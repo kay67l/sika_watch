@@ -96,9 +96,10 @@ window.WAITLIST = {
   BACKEND_URL: "https://script.google.com/macros/s/AKfycbwTvg4Okoecdv4sEfMIBGnBbp0iRsEnQaRzNK4o5jELyZYGDU5S6OXfuuQ07cCmumQ4Gw/exec",                     // n8n: https://YOURNAME.duckdns.org/webhook/waitlist  (or Apps Script: .../exec)
   PAYSTACK_PUBLIC_KEY: "pk_test_7ab1ea9d5ec8fe5462b88603e41d0d4090249a99",             // pk_test_... while testing, pk_live_... when live
   PRICE_GHS: 50,                       // early-access fee. Must match EARLY_ACCESS_PRICE_GHS in the Sheet
-  YEAR1_MONTHLY_GHS: 100,             // early-access members pay this per month for their first year
-  NORMAL_MONTHLY_GHS: 150,            // normal monthly price (after year one, and for everyone else)
-  FEE_COUNTS_TOWARD_FIRST_MONTH: true, // true = the early-access fee is taken off their first month
+  // Early-access members: PRICE_GHS is their first month, then:
+  YEAR1_MONTHLY_GHS: 100,             // months 2 to 12
+  YEAR2_MONTHLY_GHS: 150,             // year 2
+  NORMAL_MONTHLY_GHS: 200,            // year 3 onwards, and what everyone else pays from day one
   ALLOW_FREE: true                     // also let people join the list for free
 };
 </script>
@@ -154,7 +155,7 @@ window.WAITLIST = {
     <div class="grid3 steps">
       <div class="card"><h3>Reserve your spot</h3><p>Fill in the form below and pay the small early-access fee with MoMo or card through Paystack.</p></div>
       <div class="card"><h3>Join on Telegram</h3><p>You get a link to our private early-access group on Telegram right after payment.</p></div>
-      <div class="card"><h3>Go live first</h3><p>We set up the agent for your business before anyone else, at <span data-year1>GHS 100</span>/month for your first year.</p></div>
+      <div class="card"><h3>Go live first</h3><p>We set up the agent for your business before anyone else, at the early-access prices below.</p></div>
     </div>
   </div>
 </section>
@@ -163,13 +164,17 @@ window.WAITLIST = {
   <div class="wrap offer">
     <div class="price-card">
       <span class="tag">Early access</span>
-      <div class="price"><span data-price>GHS 50</span> <small>to reserve your spot</small></div>
-      <div style="margin-top:6px;font-size:17px">Then <b data-year1>GHS 100</b>/month for your whole first year
-        <span style="text-decoration:line-through;opacity:.75;margin-left:4px" data-normal>GHS 150</span></div>
-      <div style="font-size:14px;opacity:.9;margin-top:4px" data-credit></div>
+      <div class="price"><span data-price>GHS 50</span> <small>for your first month</small></div>
+      <div style="margin-top:4px;font-size:15px;opacity:.9">Everyone else: <span style="text-decoration:line-through" data-normal>GHS 200</span>/month from day one</div>
+      <table style="width:100%;margin-top:14px;border-collapse:collapse;font-size:15px">
+        <tr><td style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,.2)">Month 1</td><td style="text-align:right;border-bottom:1px solid rgba(255,255,255,.2)"><b data-price>GHS 50</b></td></tr>
+        <tr><td style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,.2)">Months 2 to 12</td><td style="text-align:right;border-bottom:1px solid rgba(255,255,255,.2)"><b data-year1>GHS 100</b>/month</td></tr>
+        <tr><td style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,.2)">Year 2</td><td style="text-align:right;border-bottom:1px solid rgba(255,255,255,.2)"><b data-year2>GHS 150</b>/month</td></tr>
+        <tr><td style="padding:5px 0">Year 3 onwards</td><td style="text-align:right"><b data-normal>GHS 200</b>/month</td></tr>
+      </table>
       <!-- EDIT these benefits so they match what you will really give. -->
       <ul>
-        <li>Locked-in price: <span data-year1>GHS 100</span>/month for 12 months (normally <span data-normal>GHS 150</span>)</li>
+        <li>Lower prices for your first two years (everyone else pays <span data-normal>GHS 200</span>/month)</li>
         <li>Be one of the first businesses to use the agent</li>
         <li>Private early-access group on Telegram</li>
         <li>We set it up on your phone for you</li>
@@ -211,7 +216,7 @@ window.WAITLIST = {
 
         <label>Choose</label>
         <div class="plans" id="plans">
-          <label class="plan on"><input type="radio" name="plan" value="paid" checked><div><b>Early access, <span data-price>GHS 50</span></b><span>Reserve your spot and lock in <span data-year1>GHS 100</span>/month for year one</span></div></label>
+          <label class="plan on"><input type="radio" name="plan" value="paid" checked><div><b>Early access, <span data-price>GHS 50</span></b><span>Your first month, then <span data-year1>GHS 100</span>/month for the rest of year one</span></div></label>
           <label class="plan" id="freePlan"><input type="radio" name="plan" value="free"><div><b>Free waitlist</b><span>Just tell me when it launches</span></div></label>
         </div>
 
@@ -230,7 +235,7 @@ window.WAITLIST = {
     <details><summary>Do I need to download an app?</summary><p>No. You use Telegram, which is free on the Play Store and App Store. A small free app on your Android business phone forwards the MoMo alerts to the agent.</p></details>
     <details><summary>Does it work on iPhone?</summary><p>You can read reports and talk to the bot on any phone. The phone that receives your business MoMo alerts must be Android, because iPhones do not let apps read SMS.</p></details>
     <details><summary>Can the agent move my money?</summary><p>No. It only reads the alert messages. It never asks for your PIN and cannot send or withdraw money.</p></details>
-    <details><summary>What is the early-access fee for?</summary><p>It reserves your place in the first group of businesses we set up. Early-access members pay <span data-year1>GHS 100</span>/month for their first 12 months instead of <span data-normal>GHS 150</span>. <span data-credit></span></p></details>
+    <details><summary>What is the early-access fee for?</summary><p>It is your first month's payment and reserves your place in the first group of businesses we set up. After that, early-access members pay <span data-year1>GHS 100</span>/month for the rest of year one and <span data-year2>GHS 150</span>/month in year two, then the normal <span data-normal>GHS 200</span>/month. Businesses that don't join early access pay <span data-normal>GHS 200</span>/month from the start.</p></details>
     <details><summary>Which networks are supported?</summary><p>MTN MoMo, Telecel Cash and AT Money.</p></details>
   </div>
 </section>
@@ -252,9 +257,7 @@ window.WAITLIST = {
   var ghs = function (n) { return 'GHS ' + Number(n).toLocaleString('en-GH'); };
   document.querySelectorAll('[data-year1]').forEach(function (el) { el.textContent = ghs(C.YEAR1_MONTHLY_GHS); });
   document.querySelectorAll('[data-normal]').forEach(function (el) { el.textContent = ghs(C.NORMAL_MONTHLY_GHS); });
-  document.querySelectorAll('[data-credit]').forEach(function (el) {
-    el.textContent = C.FEE_COUNTS_TOWARD_FIRST_MONTH ? 'Your ' + priceText + ' counts toward your first month.' : '';
-  });
+  document.querySelectorAll('[data-year2]').forEach(function (el) { el.textContent = ghs(C.YEAR2_MONTHLY_GHS); });
   document.querySelectorAll('[data-brand-text]').forEach(function (el) { el.textContent = C.BRAND; });
   var parts = C.BRAND.split(' ');
   document.querySelectorAll('[data-brand]').forEach(function (el) {
