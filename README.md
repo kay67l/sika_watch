@@ -1,4 +1,4 @@
-# MoMo Agent early-access page
+# Sika Watch early-access page
 
-The waitlist / early-access page for MoMo Agent, served with GitHub Pages.
+The waitlist / early-access page for Sika Watch, served with GitHub Pages.
 Settings are at the top of `index.html`.
