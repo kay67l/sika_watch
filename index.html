@@ -5,17 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sika Watch: early access</title>
 <meta name="description" content="Sika Watch is an AI agent that records every mobile money payment your business receives and sends you a daily report on Telegram. Join early access.">
-<meta name="theme-color" content="#071a3d">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23f5b301'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' font-family='Arial' font-weight='700' fill='%23071a3d'%3E%E2%82%B5%3C/text%3E%3C/svg%3E">
+<meta name="theme-color" content="#0b1d3a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Cpath d='M256 30 L446 96 V236 C446 356 366 440 256 484 C146 440 66 356 66 236 V96 Z' fill='%230b1d3a'/%3E%3Cpath d='M256 30 L446 96 V236 C446 356 366 440 256 484 C146 440 66 356 66 236 V96 Z' fill='none' stroke='%23f5b301' stroke-width='14' stroke-linejoin='round' transform='translate%28256 257%29 scale%28.86%29 translate%28-256 -257%29'/%3E%3Cpath d='M325.7 183.2 A104 104 0 1 0 325.7 316.8' fill='none' stroke='%23f5b301' stroke-width='40' stroke-linecap='round'/%3E%3Cpath d='M196 252 L244 300 L344 186' fill='none' stroke='%23ffffff' stroke-width='40' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   :root{
     /* ===== BRAND COLOURS: change these to match the logo =====
        --g900 darkest (hero, footer) ... --g500 brightest, --g100 light tint.
        --shade-rgb = --g900 as r,g,b   --accent-rgb = --g500 as r,g,b   */
-    --g900:#071a3d; --g800:#0b2a5c; --g700:#0f3b80; --g600:#1559c7; --g500:#2b7cf0; --g100:#e6f0ff;
-    --shade-rgb:7,26,61; --accent-rgb:43,124,240;
-    --ink:#0b1424; --muted:#56627a; --bg:#f5f7fb; --card:#ffffff; --line:#dfe5ef;
-    --gold:#f5b301; --gold2:#ffd35a; --gold-ink:#2a1e00; --red:#b3261e;
+    --g900:#0b1d3a; --g800:#12305e; --g700:#18428f; --g600:#1f5fd1; --g500:#3b7bea; --g100:#e8f0fd;
+    --shade-rgb:11,29,58; --accent-rgb:59,123,234;
+    --ink:#0b1424; --muted:#55657e; --bg:#f4f7fc; --card:#ffffff; --line:#dfe5ef;
+    --gold:#f5b301; --gold2:#ffd35a; --gold-deep:#c98f00; --gold-ink:#2a1e00; --red:#b3261e;
     --r:18px; --shadow:0 1px 2px rgba(var(--shade-rgb),.06),0 12px 32px -12px rgba(var(--shade-rgb),.18);
   }
   *{box-sizing:border-box}
@@ -31,7 +31,7 @@
 
   /* buttons */
   .btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;background:var(--gold);color:var(--gold-ink);font-weight:800;padding:14px 22px;border-radius:14px;text-decoration:none;border:0;cursor:pointer;font-size:16px;box-shadow:0 8px 24px -8px rgba(245,179,1,.7),inset 0 -2px 0 rgba(0,0,0,.12);transition:transform .15s,box-shadow .15s,filter .15s}
-  .btn:hover{transform:translateY(-1px);filter:brightness(1.03)}
+  .btn:hover{transform:translateY(-1px);background:var(--gold-deep)}
   .btn:active{transform:translateY(0)}
   .btn.small{padding:9px 16px;font-size:14px;border-radius:12px}
   .btn.ghost{background:rgba(255,255,255,.08);color:#fff;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.35)}
@@ -43,6 +43,7 @@
   header.top{position:sticky;top:0;z-index:50;background:rgba(var(--shade-rgb),.88);backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px);border-bottom:1px solid rgba(255,255,255,.08)}
   header.top .wrap{display:flex;align-items:center;justify-content:space-between;height:66px}
   .brand{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none}
+  .shield{width:36px;height:36px;flex:none;filter:drop-shadow(0 2px 6px rgba(0,0,0,.25))}
   .coin{width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 30% 30%,var(--gold2),var(--gold) 60%,#c98f00);display:grid;place-items:center;color:var(--g900);font-weight:900;font-size:18px;box-shadow:inset 0 -2px 0 rgba(0,0,0,.15),0 0 0 3px rgba(245,179,1,.18)}
   .logo{font-weight:800;font-size:20px;letter-spacing:-.01em}
   .logo span{color:var(--gold)}
@@ -76,7 +77,7 @@
   .phone{position:relative;background:#0a0f1a;border-radius:42px;padding:12px;box-shadow:0 40px 80px -20px rgba(0,0,0,.6),inset 0 0 0 2px rgba(255,255,255,.08)}
   .screen{background:#e9eef6;border-radius:32px;overflow:hidden;color:var(--ink)}
   .tg-head{display:flex;align-items:center;gap:10px;background:#fff;padding:14px 16px 12px;border-bottom:1px solid #e1e6ef}
-  .tg-head .coin{width:36px;height:36px;font-size:17px}
+  .tg-head .shield{width:38px;height:38px}
   .tg-head b{display:block;font-size:15px}
   .tg-head small{color:#7a869c;font-size:12px}
   .chat{padding:14px 12px 18px;font-size:13.5px;color:var(--ink);min-height:360px;background:
@@ -255,7 +256,7 @@ window.WAITLIST = {
 
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="#"><span class="coin">₵</span><span class="logo" data-brand>Sika <span>Watch</span></span></a>
+    <a class="brand" href="#"><svg class="shield" viewBox="0 0 512 512" aria-hidden="true"><path d="M256 30 L446 96 V236 C446 356 366 440 256 484 C146 440 66 356 66 236 V96 Z" fill="#0b1d3a"/><path d="M256 30 L446 96 V236 C446 356 366 440 256 484 C146 440 66 356 66 236 V96 Z" fill="none" stroke="#f5b301" stroke-width="14" stroke-linejoin="round" transform="translate(256 257) scale(.86) translate(-256 -257)"/><path d="M325.7 183.2 A104 104 0 1 0 325.7 316.8" fill="none" stroke="#f5b301" stroke-width="40" stroke-linecap="round"/><path d="M196 252 L244 300 L344 186" fill="none" stroke="#ffffff" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="logo" data-brand>Sika <span>Watch</span></span></a>
     <nav class="nav-links">
       <a href="#features">Features</a>
       <a href="#how">How it works</a>
@@ -287,7 +288,7 @@ window.WAITLIST = {
       <div class="float f1"><span class="ic" style="background:#e5f3ec">💰</span><div><small>Received</small><b>+GHS 120.00</b></div></div>
       <div class="phone">
         <div class="screen">
-          <div class="tg-head"><span class="coin">₵</span><div><b data-brand-text>Sika Watch</b><small>bot · online</small></div></div>
+          <div class="tg-head"><svg class="shield" viewBox="0 0 512 512" aria-hidden="true"><path d="M256 30 L446 96 V236 C446 356 366 440 256 484 C146 440 66 356 66 236 V96 Z" fill="#0b1d3a"/><path d="M256 30 L446 96 V236 C446 356 366 440 256 484 C146 440 66 356 66 236 V96 Z" fill="none" stroke="#f5b301" stroke-width="14" stroke-linejoin="round" transform="translate(256 257) scale(.86) translate(-256 -257)"/><path d="M325.7 183.2 A104 104 0 1 0 325.7 316.8" fill="none" stroke="#f5b301" stroke-width="40" stroke-linecap="round"/><path d="M196 252 L244 300 L344 186" fill="none" stroke="#ffffff" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/></svg><div><b data-brand-text>Sika Watch</b><small>bot · online</small></div></div>
           <div class="chat">
             <div class="bubble">💰 <b>Received GHS 120.00</b> from Akosua M. (MTN MoMo)<br>Today so far: GHS 1,840.00<span class="t">2:14 pm</span></div>
             <div class="bubble me">How much did I make today?<span class="t">6:02 pm</span></div>
