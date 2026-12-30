@@ -51,5 +51,6 @@ install updates. Older phones ask each time.
 ## Tests
 
 - `node tests/test-app.js` the screens, against a pretend backend (`app/demo.js`)
+- `node tests/test-backend.js ../backend` the same screens against the real backend code (run `npm ci` in `backend/` first)
 - `sh tests/filter.sh` the MoMo-only filter
 - `sh tests/android/run.sh` the Android code, on Android 8 and 16 (Robolectric; needs Maven)

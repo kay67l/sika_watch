@@ -139,6 +139,12 @@ public final class MainActivity extends Activity {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(uri)); if (i.resolveActivity(getPackageManager()) == null) return false;
             runOnUiThread(() -> startActivity(i)); return true;
         }
+        /** Opens the payment page or WhatsApp in their own app. No other address is opened. */
+        @JavascriptInterface public boolean openLink(String url) {
+            if (url == null || !url.matches("https://(checkout\\.paystack\\.com|wa\\.me)/[A-Za-z0-9_/-]{1,100}")) return false;
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
+            runOnUiThread(() -> { try { startActivity(i); } catch (android.content.ActivityNotFoundException e) { js("toast('Install a web browser to open this.')"); } }); return true;
+        }
         @JavascriptInterface public void copy(String text) {
             ClipData d = ClipData.newPlainText("Sika Watch key", text); PersistableBundle x = new PersistableBundle(); x.putBoolean(Build.VERSION.SDK_INT >= 33 ? ClipDescription.EXTRA_IS_SENSITIVE : "android.content.extra.IS_SENSITIVE", true); d.getDescription().setExtras(x);
             ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(d);

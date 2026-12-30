@@ -34,11 +34,13 @@
 
     const err = (status, code, message) => ({ status, json: { error: { code, message } } });
     const ok = (json, status = 200) => ({ status, json });
-    const session = () => { S.session = { id: 'here' }; S.locked = false; S.last = now(); S.pinUntil = 0; S.sessions = [{ id: 'here', device: 'This phone', last_seen: 'Now', current: true }, { id: 'web1', device: 'Chrome on Windows', last_seen: 'Yesterday, 18:40', current: false }]; return { token: 'demo-token', expires_at: new Date(now() + 30 * 864e5).toISOString(), idle_seconds: IDLE_MS / 1000, user: user(), shop }; };
+    const session = () => { S.session = { id: 'here' }; S.locked = false; S.last = now(); S.pinUntil = 0; S.sessions = [{ id: 'here', device: 'This phone', last_seen: new Date(now()).toISOString(), current: true }, { id: 'web1', device: 'Chrome on Windows', last_seen: ymd(new Date(now() - 864e5)) + 'T18:40:00.000Z', current: false }]; return { token: 'demo-token', expires_at: new Date(now() + 30 * 864e5).toISOString(), idle_seconds: IDLE_MS / 1000, user: user(), shop }; };
     const shop = { id: 'sample', name: "Auntie Ama's Provisions" };
     const user = () => S.role === 'staff' ? { name: 'Esi', role: 'staff' } : { name: 'Ama', role: 'owner' };
     const list = day => (days[day] || []).slice();
-    const cashView = day => {
+    const staffView = c => S.role === 'staff' ? { day: c.day, logged: c.sales.reduce((a, x) => r2(a + x.amount), 0), sales: c.sales } : c;
+    const cashView = day => staffView(cashAll(day));
+    const cashAll = day => {
       const c = cash[day] || { sales: [], count: null }, sum = a => r2(a.reduce((x, s) => x + s.amount, 0)), logged = sum(c.sales);
       const people = [...new Set(c.sales.map(s => s.person))].map(name => ({ name, logged: sum(c.sales.filter(s => s.person === name)) }));
       const diff = c.count === null ? 0 : r2(c.count - logged);
@@ -49,9 +51,14 @@
       const momo = sum('in', 'amount'), out = sum('out', 'amount'), fees = r2(sum('in', 'fee') + sum('out', 'fee')), money_in = r2(momo + c.logged);
       const lines = budget.map(([category, type, planned]) => { const actual = category === 'Sales' ? money_in : r2(t.filter(x => x.category === category).reduce((a, x) => a + x.amount, 0)); return { category, type, planned, actual, variance: r2(type === 'income' ? actual - planned : planned - actual) }; });
       const net = r2(money_in - out - fees), plan_net = lines.reduce((a, l) => a + (l.type === 'income' ? l.planned : -l.planned), 0);
-      return { day, money_in, momo_in: momo, cash_in: c.logged, money_out: out, fees, net, plan_net, balance: 2184.35, count: t.length + c.sales.length, lines, cash: { logged: c.logged, counted: c.counted, missing: c.missing }, checks_waiting: checks.filter(x => /waiting|owner_check/.test(x.status)).length };
+      return { day, money_in, momo_in: momo, cash_in: c.logged, money_out: out, fees, net, plan_net, balance: 2184.35, count: t.length + c.sales.length, lines, cash: { logged: c.logged, counted: c.counted, missing: c.missing, extra: c.extra }, checks_waiting: checks.filter(x => /waiting|owner_check/.test(x.status)).length };
     };
-    const fail = (code, message) => { S.tries++; if (S.tries >= 5) { S.tries = 0; S.session = null; S.locked = false; return err(423, 'locked', 'Too many wrong tries. Wait 15 minutes, then sign in again.'); } return err(400, code, message); };
+    const more = (r, x) => { Object.assign(r.json.error, x); return r; };
+    const fail = (code, message) => ++S.tries >= 5 ? (S.tries = 0, more(err(423, 'locked', 'Too many wrong tries. Try again in 15 minutes.'), { retry_minutes: 15 })) : err(401, code, message);
+    const wrongPin = () => { const left = 5 - ++S.tries; if (left > 0) return more(err(403, 'invalid_code', `Wrong PIN. ${left} ${left === 1 ? 'try' : 'tries'} left.`), { tries_left: left }); S.tries = 0; S.session = null; S.locked = false; return err(401, 'session_expired', 'Too many wrong PINs. Sign in again.'); };
+    const sub = opt.sub || { active: true, connected: true, until: ymd(new Date(now() + 21 * 864e5)), blocked: false, price: 197.59, currency: 'GHS', how_to_pay: '', whatsapp: '', online: true };
+    const staffList = [{ id: 'u1', name: 'Esi', phone: '+233241112222' }, { id: 'u2', name: 'Kofi', phone: '+233551112222' }];
+    S.sub = sub;
     const needPin = () => S.pinUntil > now() ? null : err(403, 'pin_required', 'Enter your PIN to see this.');
 
     function handle(method, url, body = {}) {
@@ -59,16 +66,17 @@
       if (k === 'GET /app/version') return ok(opt.version || { version_code: 1, version_name: '1.0', apk_url: '', sha256: '', notes: '', min_version_code: 1, whats_new: [] });
       if (k === 'POST /auth/activate') { if (body.code !== 'SIKA-DEMO') return fail('invalid_code', 'That setup code is not right, or it has been used.'); if (!/^\d{6}$/.test(body.pin)) return err(400, 'validation', 'The PIN must be 6 numbers.'); S.setup = body; return ok({ setup_token: 'st1', totp_secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', totp_uri: 'otpauth://totp/Sika%20Watch:0241234567?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Sika%20Watch' }); }
       if (k === 'POST /auth/activate/confirm') { if (body.code !== CODE) return fail('invalid_code', 'That code is not right. Wait for the next one and try again.'); S.tries = 0; return ok({ recovery_codes: ['7KQM-2XDP', 'R4TN-9WHC', 'P8VJ-3LFA', 'D6YB-5GSE', 'M2CX-8NRK', 'H9ZT-4QWU', 'F3LA-7PDV', 'X5GE-6BJM'], session: session() }); }
-      if (k === 'POST /auth/login') { if (body.password !== PASSWORD) return fail('invalid_code', 'That phone number or password is not right.'); S.challenge = 'c1'; return ok({ challenge: 'c1' }); }
+      if (k === 'POST /auth/login') { if (body.password !== PASSWORD) return fail('invalid_login', 'That phone number or password is not right.'); S.challenge = 'c1'; return ok({ challenge: 'c1' }); }
       if (k === 'POST /auth/2fa') { if (body.challenge !== S.challenge || !(body.code === CODE || body.code === '7KQM-2XDP')) return fail('invalid_code', 'That code is not right. Wait for the next one and try again.'); S.tries = 0; S.challenge = null; return ok({ session: session() }); }
       if (!S.session) return err(401, 'unauthorized', 'Please sign in.');
       if (now() - S.last > IDLE_MS) S.locked = true;
-      if (k === 'POST /auth/unlock') { if (body.pin !== PIN) return fail('invalid_code', 'Wrong PIN.'); S.tries = 0; S.locked = false; S.last = now(); return ok({ ok: true }); }
+      if (k === 'POST /auth/unlock') { if (body.pin !== PIN) return wrongPin(); S.tries = 0; S.locked = false; S.last = now(); S.pinUntil = now() + PIN_MS; return ok({ pin_until: new Date(S.pinUntil).toISOString() }); }
       if (k === 'POST /auth/logout') { S.session = null; return ok({ ok: true }); }
       if (S.locked) return err(401, 'session_locked', 'Enter your PIN to carry on.');
       S.last = now();
-      if (k === 'POST /auth/pin') { if (body.pin !== PIN) return fail('invalid_code', 'Wrong PIN.'); S.tries = 0; S.pinUntil = now() + PIN_MS; return ok({ pin_until: new Date(S.pinUntil).toISOString() }); }
+      if (k === 'POST /auth/pin') { if (body.pin !== PIN) return wrongPin(); S.tries = 0; S.pinUntil = now() + PIN_MS; return ok({ pin_until: new Date(S.pinUntil).toISOString() }); }
       if (k === 'GET /me') return ok({ user: user(), shop, pin_until: S.pinUntil ? new Date(S.pinUntil).toISOString() : null, agents: opt.agents || [{ id: 'momo', name: 'MoMo and cash', status: 'on' }, { id: 'stock', name: 'Stock', status: 'soon' }] });
+      if (!sub.active && /^\/(summary|transactions|report|cash|payment-checks|ask)/.test(p)) return err(402, 'subscription_required', S.role === 'staff' ? 'Sika Watch is not paid for. Please tell the owner.' : sub.blocked ? 'This account has been stopped. Please contact Sika Watch.' : 'Pay for the first month to open Sika Watch.');
       if (k === 'GET /cash' && S.role === 'staff') return ok(cashView(today()));
       if (k === 'POST /cash') {
         const c = cash[body.day || today()] = cash[body.day || today()] || { sales: [], count: null };
@@ -83,15 +91,20 @@
       if (S.role !== 'owner') return err(403, 'forbidden', 'Only the shop owner can see this.');
       if (k === 'GET /auth/sessions') return ok({ sessions: S.sessions });
       let m;
+      if (k === 'GET /subscription') return ok(sub);
+      if (k === 'POST /subscription/pay') return ok({ url: 'https://checkout.paystack.com/sample', amount: r2(sub.price * body.months), currency: 'GHS' });
+      if (k === 'GET /staff') return ok({ staff: staffList });
+      if (k === 'POST /staff') { const e = needPin(); if (e) return e; if (staffList.some(x => x.name.toLowerCase() === String(body.name).toLowerCase())) return err(400, 'validation', 'Someone on your staff already has that name. Add a second name.'); return ok({ code: 'ESIK-7Q2M', expires_at: new Date(now() + 72 * 36e5).toISOString() }); }
+      if ((m = k.match(/^DELETE \/staff\/(\w+)$/))) { const e = needPin(); if (e) return e; staffList.splice(staffList.findIndex(x => x.id === m[1]), 1); return ok({ ok: true }); }
       if (k === 'DELETE /auth/sessions/others') { const e = needPin(); if (e) return e; S.sessions = S.sessions.filter(s => s.current); return ok({ ok: true }); }
       if ((m = k.match(/^DELETE \/auth\/sessions\/(\w+)$/))) { const e = needPin(); if (e) return e; S.sessions = S.sessions.filter(s => s.id !== m[1]); return ok({ ok: true }); }
-      if (k === 'POST /devices') { if (body.sms) { const e = needPin(); if (e) return e; } return ok({ device_token: 'demo-device' }); }
+      if (k === 'POST /devices') { if (body.sms) { const e = needPin(); if (e) return e; } return ok({ device_token: 'demo-device', sms: !!body.sms }); }
       if (/^\/(summary|transactions|cash)$/.test(p) && day !== today()) { const e = needPin(); if (e) return e; }
       if (k === 'GET /summary') return ok(summary(day));
       if (k === 'GET /transactions') return ok({ day, items: list(day).reverse(), cursor: null });
       if (k === 'GET /cash') return ok(cashView(day));
-      if (k === 'GET /payment-checks') return ok({ items: checks });
-      if ((m = k.match(/^POST \/payment-checks\/(\w+)\/(confirm|reject)$/))) { const e = needPin(); if (e) return e; const c = checks.find(x => x.id === m[1]); if (!c) return err(404, 'not_found', 'That check is gone.'); c.status = m[2] === 'confirm' ? 'confirmed' : 'rejected'; return ok({ item: c }); }
+      if (k === 'GET /payment-checks') return ok({ on: true, items: checks.filter(x => /waiting|owner_check/.test(x.status)) });
+      if ((m = k.match(/^POST \/payment-checks\/(\w+)\/(confirm|reject)$/))) { const e = needPin(); if (e) return e; const c = checks.find(x => x.id === m[1]); if (!c) return err(404, 'not_found', 'That check is gone.'); c.status = m[2] === 'confirm' ? 'confirmed' : 'rejected'; return ok({ message: 'Done.', item: { id: c.id, status: c.status } }); }
       if (k === 'GET /report') { const e = needPin(); if (e) return e; const s = summary(day); return ok(Object.assign(s, { summary: `Money in was GHS ${m2(s.money_in)} against a target of GHS 1,500.00. You ended the day at GHS ${m2(s.net)} after costs and fees.` })); }
       if (k === 'POST /ask') { const e = needPin(); if (e) return e; const s = summary(today()), t = String(body.text).toLowerCase();
         if (/fee|charge/.test(t)) return ok({ text: `MoMo fees today: GHS ${m2(s.fees)}.` });

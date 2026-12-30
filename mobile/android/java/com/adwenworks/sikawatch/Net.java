@@ -34,7 +34,7 @@ final class Net {
         HttpURLConnection h = null;
         try {
             h = (HttpURLConnection) new URL(b + path).openConnection();
-            h.setRequestMethod(method); h.setInstanceFollowRedirects(false); h.setConnectTimeout(15000); h.setReadTimeout(45000); h.setUseCaches(false);
+            h.setRequestMethod(method); h.setInstanceFollowRedirects(false); h.setConnectTimeout(15000); h.setReadTimeout(path.equals("/ask") ? 100000 : 45000); h.setUseCaches(false);
             h.setRequestProperty("Accept", "application/json");
             if (token != null) h.setRequestProperty("Authorization", "Bearer " + token);
             if (method.equals("POST")) {
