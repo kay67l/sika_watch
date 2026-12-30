@@ -1,0 +1,156 @@
+package com.adwenworks.sikawatch;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.PersistableBundle;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.window.OnBackInvokedDispatcher;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.util.Collections;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Shows the screens in app/ and does what a page can't: keeps the sign-in token, talks to the backend, reads MoMo SMS, updates the app. */
+public final class MainActivity extends Activity {
+    private static final String HOST = "app.sikawatch.invalid";   // never a real address: the files come from inside the app
+    static volatile boolean visible;
+    private static MainActivity now;
+    private final ExecutorService work = Executors.newFixedThreadPool(3);
+    private WebView web; private Vault vault; private SharedPreferences prefs;
+    private boolean loaded; private float top, bottom;
+
+    static void poke() { MainActivity a = now; if (a != null) a.js("window.__event&&__event()"); }
+    private void js(String s) { runOnUiThread(() -> { if (web != null) web.evaluateJavascript(s, null); }); }
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b); now = this; vault = new Vault(this); prefs = Prefs.of(this);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);   // no screenshots, and nothing shown in the recent apps list
+        web = new WebView(this); web.setBackgroundColor(0xFF1B2350); web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        WebSettings s = web.getSettings(); s.setJavaScriptEnabled(true); s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setSaveFormData(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setCacheMode(WebSettings.LOAD_NO_CACHE); s.setSupportZoom(false);
+        if (Build.VERSION.SDK_INT >= 33) s.setAlgorithmicDarkeningAllowed(false);
+        web.setWebViewClient(new Files()); web.addJavascriptInterface(new Bridge(), "Native");
+        FrameLayout root = new FrameLayout(this); root.addView(web); setContentView(root);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false); float d = getResources().getDisplayMetrics().density;
+            root.setOnApplyWindowInsetsListener((v, in) -> {
+                Insets bars = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()), ime = in.getInsets(WindowInsets.Type.ime());
+                v.setPadding(0, 0, 0, ime.bottom); top = bars.top / d; bottom = ime.bottom > 0 ? 0 : bars.bottom / d; insets(); return WindowInsets.CONSUMED;
+            });
+        }
+        if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
+        web.loadUrl("https://" + HOST + "/index.html");
+        SyncJob.regular(this); SyncJob.soon(this); work.execute(() -> { Updater.check(this, false); poke(); });
+    }
+
+    private void insets() { if (loaded) js("window.__insets&&__insets(" + top + "," + bottom + ")"); }
+    private void back() { web.evaluateJavascript("window.__back?__back():false", r -> { if (!"true".equals(r)) moveTaskToBack(true); }); }
+    @SuppressWarnings("deprecation") @Override public void onBackPressed() { back(); }
+    @Override protected void onStart() { super.onStart(); visible = true; js("window.__resume&&__resume()"); }
+    @Override protected void onStop() { visible = false; js("window.__pause&&__pause()"); super.onStop(); }
+    @Override protected void onDestroy() { if (now == this) now = null; work.shutdown(); WebView w = web; web = null; w.destroy(); super.onDestroy(); }
+
+    @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
+        boolean ok = r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED;
+        if (code == 1) { prefs.edit().putBoolean("sms", ok).apply(); if (!ok && !shouldShowRequestPermissionRationale(Manifest.permission.RECEIVE_SMS)) openAppSettings(); }
+        if (code == 2) prefs.edit().putBoolean("notif", ok).apply();
+        poke();
+    }
+    private void openAppSettings() { startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null))); }
+
+    /** Serves the files inside the app. Any other address gets nothing. */
+    private final class Files extends WebViewClient {
+        @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest q) {
+            Uri u = q.getUrl(); String p = u.getPath();
+            if (HOST.equals(u.getHost()) && p != null && p.matches("/[a-z0-9-]+(/[a-z0-9-]+)?\\.(html|css|js|woff2)")) try {
+                String type = p.endsWith(".html") ? "text/html" : p.endsWith(".css") ? "text/css" : p.endsWith(".js") ? "text/javascript" : "font/woff2";
+                return new WebResourceResponse(type, "utf-8", 200, "OK", Collections.singletonMap("X-Content-Type-Options", "nosniff"), getAssets().open("app" + p));
+            } catch (IOException e) { /* not one of ours */ }
+            return new WebResourceResponse("text/plain", "utf-8", 404, "Not found", Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+        }
+        @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest q) { return true; }
+        @Override public void onPageFinished(WebView v, String u) { loaded = true; insets(); }
+    }
+
+    /** What the page may ask for. It is never given the token. */
+    private final class Bridge {
+        @JavascriptInterface public void call(String id, String method, String path, String body) {
+            if (!id.matches("\\d{1,9}")) return;
+            work.execute(() -> {
+                String token = vault.get("token"); Net.Reply r = Net.call(MainActivity.this, method, path, body, token); String json = "null";
+                try { if (!r.body.isEmpty()) json = keep(path, r.status, new JSONObject(r.body)).toString(); } catch (JSONException e) { json = "null"; }
+                js("__done(\"" + id + "\"," + r.status + "," + json + ")");
+            });
+        }
+        private JSONObject keep(String path, int status, JSONObject o) throws JSONException {
+            if (status < 200 || status > 299) return o;
+            JSONObject s = o.optJSONObject("session");
+            if (s != null && s.has("token")) { vault.put("token", s.getString("token")); vault.put("device", null); s.remove("token"); }
+            if (path.equals("/devices") && o.has("device_token")) { vault.put("device", o.getString("device_token")); o.remove("device_token"); SyncJob.soon(MainActivity.this); }
+            return o;
+        }
+        @JavascriptInterface public String info() {
+            JSONObject o = new JSONObject();
+            try {
+                boolean can = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
+                o.put("signedIn", vault.get("token") != null).put("linked", vault.get("device") != null).put("sms", can && prefs.getBoolean("sms", false)).put("notif", prefs.getBoolean("notif", false)).put("auto", prefs.getBoolean("auto", true));
+                o.put("device", (Build.MANUFACTURER + " " + Build.MODEL).replaceAll("[^A-Za-z0-9 ._()+-]", "").trim());
+                JSONObject u = new JSONObject(); boolean ready = Updater.ready(MainActivity.this);
+                u.put("state", ready && !"installing".equals(Updater.state) ? "ready" : Updater.state).put("name", prefs.getString("readyName", "")).put("notes", prefs.getString("readyNotes", "")); o.put("update", u);
+                try { o.put("news", new JSONArray(prefs.getString("news", "[]"))); } catch (JSONException e) { o.put("news", new JSONArray()); }
+            } catch (JSONException e) { /* leave what we have */ }
+            return o.toString();
+        }
+        @JavascriptInterface public String get(String k) { return prefs.getString("page." + k, ""); }
+        @JavascriptInterface public void set(String k, String v) { prefs.edit().putString("page." + k, v).apply(); }
+        @JavascriptInterface public void signedOut() { vault.put("token", null); vault.put("device", null); SmsQueue.clear(MainActivity.this); prefs.edit().remove("after").putBoolean("sms", false).putBoolean("notif", false).apply(); }
+        @JavascriptInterface public void setSms(boolean on) { runOnUiThread(() -> { if (on && checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED) requestPermissions(new String[] { Manifest.permission.RECEIVE_SMS }, 1); else { prefs.edit().putBoolean("sms", on).apply(); poke(); } }); }
+        @JavascriptInterface public void setNotif(boolean on) { runOnUiThread(() -> { if (on && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 2); else { prefs.edit().putBoolean("notif", on).apply(); poke(); } }); }
+        @JavascriptInterface public void setAuto(boolean on) { prefs.edit().putBoolean("auto", on).apply(); }
+        @JavascriptInterface public void checkUpdate() { Updater.state = "checking"; work.execute(() -> { Updater.check(MainActivity.this, true); poke(); }); }
+        @JavascriptInterface public void install() { work.execute(() -> { Updater.install(MainActivity.this); poke(); }); }
+        @JavascriptInterface public boolean openAuth(String uri) {
+            if (uri == null || !uri.startsWith("otpauth://totp/")) return false;
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(uri)); if (i.resolveActivity(getPackageManager()) == null) return false;
+            runOnUiThread(() -> startActivity(i)); return true;
+        }
+        @JavascriptInterface public void copy(String text) {
+            ClipData d = ClipData.newPlainText("Sika Watch key", text); PersistableBundle x = new PersistableBundle(); x.putBoolean(Build.VERSION.SDK_INT >= 33 ? ClipDescription.EXTRA_IS_SENSITIVE : "android.content.extra.IS_SENSITIVE", true); d.getDescription().setExtras(x);
+            ((ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE)).setPrimaryClip(d);
+        }
+        /** Dark or light icons in the phone's own bars, to suit the screen. */
+        @JavascriptInterface public void bars(boolean lightTop) {
+            if (Build.VERSION.SDK_INT < 30) return;
+            runOnUiThread(() -> {
+                boolean night = (getResources().getConfiguration().uiMode & 0x30) == 0x20; WindowInsetsController w = getWindow().getInsetsController(); if (w == null) return;
+                int t = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS, n = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                w.setSystemBarsAppearance((lightTop && !night ? t : 0) | (night || !lightTop && !"in".equals(get("bar")) ? 0 : n), t | n);
+            });
+        }
+    }
+}

@@ -1,0 +1,7 @@
+build/
+dist/
+node_modules/
+*.jks
+password.txt
+tests/android/target/
+tests/android/src/test/resources/
