@@ -214,6 +214,15 @@ test('push only goes to real push services', async () => {
   assert.equal((await api('POST', '/push/subscribe', { token: ama.token, body: { endpoint: 'https://fcm.googleapis.com/fcm/send/abc' } })).status, 200);
 });
 
+test('browser alerts outlive an idle sign-out, not a real one', async () => {
+  const left = async () => (await db.prepare("SELECT COUNT(*) AS n FROM push_subs WHERE endpoint LIKE '%/idle'").first()).n;
+  for (const [idle, n] of [[true, 1], [false, 0]]) {
+    const { token } = (await signIn(ama)).json.session;
+    await api('POST', '/push/subscribe', { token, body: { endpoint: 'https://fcm.googleapis.com/fcm/send/idle' } });
+    await api('POST', '/auth/logout', { token, body: { idle } }); assert.equal(await left(), n);
+  }
+});
+
 test('changing the password needs the old one and signs the others out', async () => {
   const other = (await signIn(ama)).json.session.token;
   assert.equal((await api('POST', '/auth/change', { token: ama.token, body: { password: 'wrong', new_pin: '730184' } })).code, 'invalid_login');

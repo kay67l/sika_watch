@@ -27,7 +27,7 @@ Amounts are numbers in GHS. Days are `YYYY-MM-DD` in Ghana time. Times are ISO s
 | `POST /auth/2fa` | `challenge, code` (6 digits, or a recovery code) | `session` |
 | `POST /auth/pin` | `pin` | `pin_until`, 5 minutes |
 | `POST /auth/unlock` | `pin` | the same, and opens a locked phone session |
-| `POST /auth/logout` | | `ok` |
+| `POST /auth/logout` | `idle: true` if the page signed itself out | `ok`. Browser alerts stop too, unless `idle` |
 | `POST /auth/change` | `password`, and `new_password` or `new_pin` | `ok`, signs out the other devices |
 | `GET /auth/sessions` | | `sessions:[{id,client,device,created_at,last_seen,current}]` |
 | `DELETE /auth/sessions/:id` PIN | id, or `others` | `ok` |

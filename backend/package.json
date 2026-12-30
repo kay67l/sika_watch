@@ -6,7 +6,7 @@
     "dev": "wrangler dev",
     "test": "node --test",
     "migrate": "wrangler d1 migrations apply sika-watch --remote",
-    "deploy": "wrangler deploy"
+    "deploy": "node scripts/stamp.mjs && wrangler deploy"
   },
   "devDependencies": { "wrangler": "4.177.0" }
 }

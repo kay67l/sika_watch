@@ -37,7 +37,9 @@ async function openSession(c, user, client, device) {
   return { ...(client === 'mobile' ? { token: raw } : {}), ...describe(user, s) };   // the web page never sees its token
 }
 export const me = async c => describe(c.session.user, c.session);
-export async function logout(c) {
+export async function logout(c, body) {
+  // idle: the page signed itself out because nobody touched it. Its alerts carry on
+  if (body.idle !== true) await c.env.DB.prepare('DELETE FROM push_subs WHERE session_id = ?').bind(c.session.id).run();
   await c.env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(c.session.id).run();
   c.cookie = cookie('', 0);
   return { ok: true };
@@ -48,8 +50,11 @@ export async function listSessions(c) {
   return { sessions: results.filter(s => s.client !== 'web' || Date.now() - s.last_seen <= LIMITS.web.idle).map(s => ({ ...s, created_at: iso(s.created_at), last_seen: iso(s.last_seen), current: s.id === c.session.id })) };
 }
 export async function endSession(c, id) {
-  if (id === 'others') await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND id <> ?').bind(c.session.user_id, c.session.id).run();
-  else await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND id = ?').bind(c.session.user_id, id).run();
+  const others = id === 'others', key = others ? c.session.id : id;
+  await c.env.DB.batch([
+    c.env.DB.prepare(`DELETE FROM sessions WHERE user_id = ? AND id ${others ? '<>' : '='} ?`).bind(c.session.user_id, key),
+    c.env.DB.prepare(`DELETE FROM push_subs WHERE user_id = ? AND session_id ${others ? '<>' : '='} ?`).bind(c.session.user_id, key)
+  ]);
   await audit(c, 'device_removed', c.session.user);
   return { ok: true };
 }
@@ -174,6 +179,7 @@ export async function confirmActivation(c, body) {
       pin_hash = excluded.pin_hash, totp_enc = excluded.totp_enc, totp_last = excluded.totp_last`)
       .bind(id, code.phone, code.name, code.role, code.shop_id, code.shop_name, st.pw_salt, st.pw_iter, st.pw_hash, st.pin_hash, st.totp_enc, step, Date.now()),
     db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id),       // a reset throws out whoever was signed in
+    db.prepare('DELETE FROM push_subs WHERE user_id = ?').bind(id),
     db.prepare('DELETE FROM challenges WHERE user_id = ?').bind(id),
     db.prepare('DELETE FROM recovery WHERE user_id = ?').bind(id),
     db.prepare('DELETE FROM setups WHERE code_id = ?').bind(code.id),
@@ -200,7 +206,7 @@ export async function changeSecrets(c, body) {
   await clear(db, key);
   if (body.new_password !== undefined) { const p = await hashPassword(c.env, body.new_password); await db.prepare('UPDATE users SET pw_salt = ?, pw_iter = ?, pw_hash = ? WHERE id = ?').bind(p.salt, p.iter, p.hash, u.id).run(); }
   if (body.new_pin !== undefined) await db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').bind(await hashPin(c.env, s.phone, body.new_pin), u.id).run();
-  await db.prepare('DELETE FROM sessions WHERE user_id = ? AND id <> ?').bind(u.id, s.id).run();
+  await db.batch(['sessions WHERE user_id = ? AND id <> ?', 'push_subs WHERE user_id = ? AND session_id <> ?'].map(q => db.prepare('DELETE FROM ' + q).bind(u.id, s.id)));
   await audit(c, body.new_password !== undefined ? 'password_changed' : 'pin_changed', s.user);
   return { ok: true };
 }

@@ -32,8 +32,8 @@ CREATE TABLE audit (
   detail TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '', device TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX audit_user ON audit (user_id, id);
-CREATE TABLE push_subs (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+CREATE TABLE push_subs (       -- outlives the 10-minute web session on purpose: alerts carry no figures. Signing out or being thrown out ends it
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, session_id TEXT NOT NULL,
   kind TEXT NOT NULL, endpoint TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL
 );
 CREATE TABLE devices (        -- a phone app's background token: it can read alerts and, if allowed, send in SMS. Nothing else.
