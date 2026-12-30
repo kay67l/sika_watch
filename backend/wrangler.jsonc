@@ -9,9 +9,9 @@
   "d1_databases": [{ "binding": "DB", "database_name": "sika-watch", "database_id": "ca79ce06-1940-492c-a5c0-873df3d34222", "migrations_dir": "migrations" }],
   // The subscription service shared with Susudua (same Cloudflare account)
   "services": [{ "binding": "SUBS", "service": "subscriptions" }],
+  // N8N_URL (the address of n8n, without a slash at the end) is set in the Cloudflare dashboard, and keep_vars leaves it alone on a deploy
+  "keep_vars": true,
   "vars": {
-    // Address of n8n, without a slash at the end
-    "N8N_URL": "https://YOUR-N8N-ADDRESS",
     // Extra origins allowed to call the API with a Bearer token (a phone app that runs in a webview), comma separated
     "ALLOWED_ORIGINS": "",
     // Contact shown to the browser push services, as RFC 8292 asks: mailto: or https:

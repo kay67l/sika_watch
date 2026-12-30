@@ -21,10 +21,10 @@ Staff can only log cash sales and see their own sales of the day.
 You need a Cloudflare account (the one that runs the subscription service) and Node 22 or newer.
 
 1. `npm install`, then `npx wrangler login`.
-2. `npx wrangler d1 create sika-watch`. Paste the `database_id` into `wrangler.jsonc`, and set `N8N_URL` there to the address of n8n.
+2. `npx wrangler d1 create sika-watch`. Paste the `database_id` into `wrangler.jsonc`.
 3. `npm run migrate`
 4. `node scripts/keys.mjs` prints five new secrets. Save each with `npx wrangler secret put NAME`. Keep `MASTER_KEY` somewhere safe: without it nobody can sign in.
-5. `npm run deploy`. It prints the address of the web app.
+5. `npm run deploy`. It prints the address of the web app. Then add the variable `N8N_URL`, the address of n8n, in the Cloudflare dashboard under the Worker's **Settings** > **Variables and Secrets**. Later deploys keep it.
 6. n8n: import the newest shared workflow and make two **Header Auth** credentials.
    - `Sika Watch app key`: header `x-sika-key`, value `N8N_KEY`. Used by the webhook **App request**.
    - `Sika Watch app hook`: header `x-sika-hook`, value `HOOK_KEY`. Used by the node that tells the app something happened.
