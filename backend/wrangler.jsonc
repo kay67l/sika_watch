@@ -5,8 +5,8 @@
   "compatibility_date": "2026-12-17",
   // The web app is served by the same Worker, so the login cookie never crosses sites
   "assets": { "directory": "../web", "binding": "ASSETS", "not_found_handling": "404-page", "run_worker_first": ["/api/*"] },
-  // "npx wrangler d1 create sika-watch" prints the real database_id: paste it here
-  "d1_databases": [{ "binding": "DB", "database_name": "sika-watch", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
+  // Made on 30 December 2026. For another Cloudflare account, "npx wrangler d1 create sika-watch" prints a new database_id
+  "d1_databases": [{ "binding": "DB", "database_name": "sika-watch", "database_id": "ca79ce06-1940-492c-a5c0-873df3d34222", "migrations_dir": "migrations" }],
   // The subscription service shared with Susudua (same Cloudflare account)
   "services": [{ "binding": "SUBS", "service": "subscriptions" }],
   "vars": {
