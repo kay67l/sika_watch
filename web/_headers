@@ -7,3 +7,5 @@
   Cross-Origin-Opener-Policy: same-origin
   Strict-Transport-Security: max-age=31536000
   Cache-Control: no-cache
+/app/*.apk
+  Content-Type: application/vnd.android.package-archive

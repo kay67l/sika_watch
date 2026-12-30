@@ -1,0 +1,11 @@
+{
+  "version_code": 2,
+  "version_name": "1.1",
+  "apk_url": "/app/sika-watch-1.1.apk",
+  "sha256": "71dfa1698ff5f72801df0a04c86d808208488e07b0f754918672b231bc5db5e3",
+  "notes": "Sign in to your own shop, see your subscription and add staff.",
+  "min_version_code": 2,
+  "whats_new": [
+    { "version_code": 2, "title": "Your own shop", "body": "Sign in with your setup code. Your MoMo and cash records open here instead of Telegram." }
+  ]
+}
