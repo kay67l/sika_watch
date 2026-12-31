@@ -1,11 +1,45 @@
 {
-  "version_code": 2,
-  "version_name": "1.1",
-  "apk_url": "/app/sika-watch-1.1.apk",
-  "sha256": "71dfa1698ff5f72801df0a04c86d808208488e07b0f754918672b231bc5db5e3",
-  "notes": "Sign in to your own shop, see your subscription and add staff.",
+  "version_code": 6,
+  "version_name": "1.3",
+  "apk_url": "/app/sika-watch-1.3.apk",
+  "sha256": "66da96b3a1c220ee511761ab63c18950cb178b8333b28c8092fe9c59ba0bf647",
+  "notes": "Change your budget, correct mistakes and download your records.",
   "min_version_code": 2,
   "whats_new": [
-    { "version_code": 2, "title": "Your own shop", "body": "Sign in with your setup code. Your MoMo and cash records open here instead of Telegram." }
+    {
+      "version_code": 2,
+      "title": "Your own shop",
+      "body": "Sign in with your setup code. Your MoMo and cash records open here instead of Telegram."
+    },
+    {
+      "version_code": 4,
+      "title": "Telecel Cash payments",
+      "body": "Payments that end with a safety warning are now logged. If a network changes its wording, the app asks you about the text."
+    },
+    {
+      "version_code": 4,
+      "title": "No internet? Nothing is lost",
+      "body": "Payments that arrive while you are offline are saved on your phone. The app shows how many are waiting and sends them by itself."
+    },
+    {
+      "version_code": 6,
+      "title": "Change your budget",
+      "body": "Edit amounts, and add or delete categories. Your Google Sheet is updated too."
+    },
+    {
+      "version_code": 6,
+      "title": "Correct mistakes",
+      "body": "Move a payment to another category, or fix and remove a wrong cash sale."
+    },
+    {
+      "version_code": 6,
+      "title": "Download your records",
+      "body": "Save one month as a PDF or Excel file from Settings."
+    },
+    {
+      "version_code": 6,
+      "title": "Know when something is wrong",
+      "body": "Get an alert when you go over budget, or when a phone stops reading MoMo texts."
+    }
   ]
 }
