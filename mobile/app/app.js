@@ -135,7 +135,7 @@ const B = { lines: null, edit: null, sure: false };   // edit: the row being cha
 const KIND = { income: 'Money in', expense: 'Money out', transfer: 'Not counted as spending' };
 const budgetPaint = () => { const e = B.edit, isNew = e && !e.category;
   if (!e) return h`<h2>Your budget</h2><p class="soft">Amounts are for one day. Changes are saved to your Google Sheet too.</p>${B.lines ? h`<div class="rows">${B.lines.map(l => h`<button class="row" data-budget="${l.category}"><div class="m"><b>${l.category}</b><p>${KIND[l.type] || ''}</p></div><span class="num">${money(l.planned)}</span>${ic('right')}</button>`)}</div><button class="btn ton" data-act="budgetNew">Add a category</button>` : h`<div class="sk"></div>`}<button class="btn txt" data-act="close">Close</button>`;
-  if (B.sure) return h`<h2>Delete ${e.category}?</h2><p>It is removed from your budget and your Google Sheet. Payments you already have are not deleted.</p><button class="btn ton dan" data-act="budgetDelete">Delete ${e.category}</button><button class="btn txt" data-act="budgetKeep">Keep it</button>`;
+  if (B.sure) return h`<h2>Delete ${e.category}?</h2><p>It is removed from your budget and your Google Sheet. Its payments are kept, and are counted under ${e.type === 'income' ? 'Other income' : 'Other'}.</p><button class="btn ton dan" data-act="budgetDelete">Delete ${e.category}</button><button class="btn txt" data-act="budgetKeep">Keep it</button>`;
   return h`<h2>${isNew ? 'Add a category' : e.category}</h2><form class="sec" data-form="budget">${isNew && h`${field('bname', 'Name', 'autocomplete="off" maxlength="40" required')}<div class="months" role="group" aria-label="What is it for">${['expense', 'income'].map(k => h`<button type="button" data-kind="${k}" aria-pressed="${k === B.kind ? 'true' : 'false'}">${KIND[k]}</button>`)}</div>`}${field('bamount', 'Amount a day, GHS', 'inputmode="decimal" autocomplete="off" required')}<p class="err" role="alert">${S.err}</p><button class="btn go">Save</button></form>${!isNew && !e.fixed && h`<button class="btn txt dan" data-act="budgetSure">Delete this category</button>`}<button class="btn txt" data-act="budgetList">Back</button>`; };
 const typed = () => ({ n: $('#bname') ? $('#bname').value : '', a: $('#bamount') ? $('#bamount').value : '' });
 const retype = v => { if ($('#bname')) $('#bname').value = v.n; if ($('#bamount')) $('#bamount').value = v.a; };
@@ -149,7 +149,13 @@ async function budgetSend(body, said) {   // the PIN sheet may take this one's p
 
 /* ---------- the shop screens ---------- */
 const dayBar = () => h`<div class="day"><button class="ib" data-day="-1" aria-label="Day before">${ic('left')}</button><b>${dayName(S.day)}</b><button class="ib" data-day="1" aria-label="Day after" ${S.day >= today() ? new Safe('disabled') : ''}>${ic('right')}</button></div>`;
-const txRow = t => h`<li class="row"><div class="m"><b>${t.party || 'Unknown'}</b><p>${t.time} · ${t.category}${t.fee ? h` · fee ${money(t.fee)}` : ''}</p></div><span class="num ${t.direction === 'in' ? 'in' : ''}">${money(t.direction === 'in' ? t.amount : -t.amount, true)}</span></li>`;
+const txIn = t => h`<div class="m"><b>${t.party || 'Unknown'}</b><p>${t.time} · ${t.category}${t.fee ? h` · fee ${money(t.fee)}` : ''}</p></div><span class="num ${t.direction === 'in' ? 'in' : ''}">${money(t.direction === 'in' ? t.amount : -t.amount, true)}</span>`;
+const movable = t => t.id && !/^cash( sale)?$/i.test(t.kind || '');   // cash sales are always sales
+const txRow = t => movable(t) ? h`<li><button class="row" data-tx="${t.id}" aria-label="${t.party || 'Unknown'}, ${money(t.amount)}, ${t.category}. Change category">${txIn(t)}</button></li>` : h`<li class="row">${txIn(t)}</li>`;
+let moving = null;
+const movePaint = () => { const t = moving, ok = B.lines && B.lines.filter(l => (l.type === 'income') === (t.direction === 'in')); return h`<h2>${t.party || 'Unknown'}</h2><p class="soft">${ghs(t.amount)} ${t.direction === 'in' ? 'received' : 'paid'} at ${t.time}${t.reference ? h`. Reference: ${t.reference}` : ''}</p><p>Which category does it belong to?</p>${ok ? h`<div class="rows">${ok.map(l => h`<button class="row" data-move="${l.category}"><div class="m"><b>${l.category}</b></div>${l.category === t.category && h`<span class="in" aria-label="Now">${ic('ok')}</span>`}</button>`)}</div>` : h`<div class="sk"></div>`}<button class="btn txt" data-act="close">Close</button>`; };
+async function moveOpen(t) { moving = t; B.lines = null; sheet(movePaint); try { B.lines = (await api('GET', '/budget')).lines; if (S.sheet === movePaint) drawSheet(); } catch (e) { closeSheet(); throw e; } }
+async function moveTo(category) { const t = moving; if (category === t.category) return closeSheet(); const { item } = await api('POST', '/transactions/category', { id: t.id, category }); const l = S.data.pay && S.data.pay.items, i = l ? l.findIndex(x => x.id === t.id) : -1; if (i >= 0) l[i] = item; delete S.data.home; closeSheet(); draw(); toast(`Moved to ${category}`); }
 const note = (kind, icon, title, text, act) => act ? h`<button class="note ${kind}" ${new Safe(act)}>${ic(icon)}<div><b>${title}</b>${text}</div></button>` : h`<div class="note ${kind}">${ic(icon)}<div><b>${title}</b>${text}</div></div>`;
 function viewHome(d) {
   const c = d.cash || {}, max = l => Math.max(l.planned, l.actual, 1);
@@ -258,6 +264,8 @@ document.addEventListener('click', e => {
   if (d.ask) return ask(d.ask);
   if (d.odd) { N.decide(d.id, d.odd === 'yes'); toast(d.odd === 'yes' ? 'Sent to your records' : 'Removed'); if (odd().length) drawSheet(); else closeSheet(); return draw(); }
   if (d.budget) return budgetEdit(B.lines.find(l => l.category === d.budget));
+  if (d.tx) return guard(() => moveOpen(S.data.pay.items.find(t => t.id === d.tx)));
+  if (d.move) return guard(() => moveTo(d.move));
   if (d.kind) { const v = typed(); B.kind = d.kind; drawSheet(); return retype(v); }
   if (d.months) { S.months = Number(d.months); return S.sheet ? drawSheet() : draw(); }
   if (d.unstaff) return guard(async () => { await api('DELETE', '/staff/' + d.unstaff); toast('Removed. Their phone is signed out.'); newCode = null; await staffSheet(); });

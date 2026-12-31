@@ -27,8 +27,8 @@
       tx('12:45', 'in', 365, 'Adjoa Frimpong', 'Sales'), tx('15:20', 'out', 60, 'ECG prepaid', 'Bills')];
     const cash = {};
     cash[today()] = { sales: [{ id: 's1', time: '09:14', person: 'Esi', item: 'Shirt', amount: 100 }, { id: 's2', time: '11:02', person: 'Esi', item: 'Shoes', amount: 200 }, { id: 's3', time: '12:50', person: 'Kofi', item: 'Belt', amount: 45 }], count: null };
-    const budget = [['Sales', 'income', 1500], ['Stock', 'expense', 300], ['Transport', 'expense', 60], ['Airtime', 'expense', 15], ['Bills', 'expense', 40], ['Other', 'expense', 20]];
-    const budgetView = () => ({ lines: budget.map(([category, type, planned]) => ({ category, type, planned, fixed: /^(Sales|Other)$/.test(category) })) });
+    const budget = [['Sales', 'income', 1500], ['Other income', 'income', 0], ['Stock', 'expense', 300], ['Transport', 'expense', 60], ['Airtime', 'expense', 15], ['Bills', 'expense', 40], ['Other', 'expense', 20]];
+    const budgetView = () => ({ lines: budget.map(([category, type, planned]) => ({ category, type, planned, fixed: /^(Sales|Other|Other income)$/.test(category) })) });
 
     const err = (status, code, message) => ({ status, json: { error: { code, message } } });
     const ok = (json, status = 200) => ({ status, json });
@@ -101,6 +101,7 @@
       if (k === 'GET /summary') return ok(summary(day));
       if (k === 'GET /transactions') return ok({ day, items: list(day).reverse(), cursor: null });
       if (k === 'GET /cash') return ok(cashView(day));
+      if (k === 'POST /transactions/category') { const e = needPin(); if (e) return e; const item = Object.values(days).flat().find(x => x.id === body.id), to = budget.find(b => b[0] === body.category); if (!item) return err(404, 'not_found', 'That payment is gone.'); if (!to || (to[1] === 'income') !== (item.direction === 'in')) return err(400, 'validation', 'That category does not fit this payment.'); item.category = to[0]; return ok({ item }); }
       if (k === 'GET /budget') return ok(budgetView());
       if (k === 'POST /budget') { const e = needPin(); if (e) return e; const name = String(body.category || '').trim(), at = budget.findIndex(b => b[0].toLowerCase() === name.toLowerCase());
         if (body.action === 'delete') { if (at < 0) return err(404, 'not_found', 'That category is gone.'); if (budgetView().lines[at].fixed) return err(400, 'validation', 'This category has to stay.'); budget.splice(at, 1); return ok(budgetView()); }
