@@ -41,13 +41,28 @@ public final class SyncJob extends JobService {
         MainActivity.poke();
     }
 
+    static boolean allowed(Context c) { return c.checkSelfPermission(android.Manifest.permission.RECEIVE_SMS) == android.content.pm.PackageManager.PERMISSION_GRANTED; }
+    static boolean exempt(Context c) { return c.getSystemService(android.os.PowerManager.class).isIgnoringBatteryOptimizations(c.getPackageName()); }
+
+    /** Tells the backend that this phone is still reading texts. When that stops, the backend tells the owner. */
+    static void checkIn(Context c, String token, boolean regular) {
+        android.content.SharedPreferences p = Prefs.of(c); boolean on = p.getBoolean("sms", false), can = allowed(c); String was = p.getString("told.status", "");
+        if (on && !can) { if (!p.getBoolean("told.permission", false)) { p.edit().putBoolean("told.permission", true).apply(); Notes.show(c, 7, "Sika Watch can't read MoMo texts", "Android has taken the permission away, so payments are not being logged. Open the app to give it back."); } }
+        else if (p.getBoolean("told.permission", false)) { p.edit().remove("told.permission").apply(); c.getSystemService(android.app.NotificationManager.class).cancel(7); }
+        String now = on + "," + can + "," + exempt(c); if (!on && was.isEmpty() || now.equals(was) && !(regular && on)) return;
+        try {
+            JSONObject o = new JSONObject().put("sms", on).put("permission", can).put("exempt", exempt(c)).put("waiting", p.getInt("waiting", 0)).put("version_code", Updater.mine(c));
+            if (Net.call(c, "POST", "/devices/status", o.toString(), token).status == 200) p.edit().putString("told.status", on ? now : "").apply();
+        } catch (org.json.JSONException e) { /* next round */ }
+    }
+
     private static final Object LOCK = new Object();
     private boolean work(boolean regular) {
         synchronized (LOCK) {
             String token = new Vault(this).get("device"); boolean again = false;
             if (token != null) {
                 int s = SmsQueue.send(this, token); tell(this);
-                if (s == 401) dead(token); else { again = s != 200; if (regular && Prefs.of(this).getBoolean("notif", false)) alerts(token); }
+                if (s == 401) dead(token); else { checkIn(this, token, regular); again = s != 200; if (regular && Prefs.of(this).getBoolean("notif", false)) alerts(token); }
             }
             if (regular) { Updater.check(this, false); Updater.installQuietly(this); }
             return again && !regular;   // the regular job comes round by itself

@@ -83,6 +83,18 @@ public class AppTest {
         call.invoke(n, "2", "POST", "/auth/2fa", "{}"); assertTrue(until(() -> "T".equals(new Vault(c).get("token")))); Thread.sleep(50); assertEquals(2, Prefs.of(c).getInt("waiting", 0)); assertTrue(Prefs.of(c).getBoolean("sms", false));
         out.invoke(n, true); phone[0] = "+233550000000"; call.invoke(n, "3", "POST", "/auth/2fa", "{}"); assertTrue(until(() -> Prefs.of(c).getInt("waiting", -1) == 0)); assertFalse(Prefs.of(c).getBoolean("sms", true)); }
 
+    @Test public void thePhoneChecksInAndSaysWhenPermissionIsLost() throws Exception {
+        List<String> got = new ArrayList<>(); backend = (m, p, a, b) -> { if (p.equals("/devices/status")) got.add(b); return new Object[] {200, "{\"ok\":true}"}; }; ShadowApplication app = Shadows.shadowOf(c); NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        SyncJob.checkIn(c, "dev", true); assertTrue("nothing to say while reading was never on", got.isEmpty());
+        app.grantPermissions(android.Manifest.permission.RECEIVE_SMS); Prefs.of(c).edit().putBoolean("sms", true).commit(); SyncJob.checkIn(c, "dev", false); SyncJob.checkIn(c, "dev", false); assertEquals("only when something changed", 1, got.size()); SyncJob.checkIn(c, "dev", true); assertEquals(2, got.size()); assertTrue(new JSONObject(got.get(1)).getBoolean("permission"));
+        app.denyPermissions(android.Manifest.permission.RECEIVE_SMS); SyncJob.checkIn(c, "dev", false); assertEquals(3, got.size()); assertFalse(new JSONObject(got.get(2)).getBoolean("permission")); assertNotNull(Shadows.shadowOf(nm).getNotification(7));
+        Prefs.of(c).edit().putBoolean("sms", false).commit(); SyncJob.checkIn(c, "dev", false); assertFalse(new JSONObject(got.get(3)).getBoolean("sms")); assertNull(Shadows.shadowOf(nm).getNotification(7)); SyncJob.checkIn(c, "dev", true); assertEquals(4, got.size()); }
+
+    @Test public void recordsAreOnlyKeptWhenTheyAreTheRightFile() throws Exception {
+        File f = new File(c.getCacheDir(), "records"); String ok = "/records?month=2026-12&format=pdf"; backend = (m, p, a, b) -> new Object[] {200, "%PDF-1.7 x"};
+        assertEquals("application/pdf", Net.download(c, ok, "t", f).body); assertTrue(f.delete()); assertEquals(502, Net.download(c, ok.replace("pdf", "xlsx"), "t", f).status); assertFalse(f.exists()); assertEquals(400, Net.download(c, "/summary", "t", f).status);
+        backend = (m, p, a, b) -> new Object[] {403, "{\"error\":{\"code\":\"pin_required\"}}"}; assertTrue(Net.download(c, ok, "t", f).body.contains("pin_required")); }
+
     @Test public void oneBadMessageDoesNotBlockTheRest() throws Exception {
         for (int i = 0; i < 25; i++) add("m" + i, i); List<String> got = new ArrayList<>();
         backend = (m, p, a, b) -> { try { JSONArray q = new JSONObject(b).getJSONArray("messages"), ok = new JSONArray(); assertTrue(q.length() <= 20); if (b.contains("\"m3\"")) return new Object[] {400, "{}"}; for (int i = 0; i < q.length(); i++) { got.add(q.getJSONObject(i).getString("text")); ok.put(q.getJSONObject(i).getString("id")); } return new Object[] {200, new JSONObject().put("accepted", ok).toString()}; } catch (JSONException e) { throw new RuntimeException(e); } };

@@ -26,6 +26,21 @@ final class Net {
         return o.toByteArray();
     }
 
+    /** Saves a file the backend makes (a month's records). The body of the reply is the file's type, or the error. */
+    static Reply download(Context c, String path, String token, java.io.File to) {
+        String b = base(c); if (!b.startsWith("https://") || !path.matches("/records\\?month=[0-9]{4}-[0-9]{2}&format=(pdf|xlsx)")) return new Reply(400, "");
+        HttpURLConnection h = null;
+        try {
+            h = (HttpURLConnection) new URL(b + path).openConnection(); h.setInstanceFollowRedirects(false); h.setConnectTimeout(15000); h.setReadTimeout(100000); h.setUseCaches(false);
+            if (token != null) h.setRequestProperty("Authorization", "Bearer " + token);
+            int s = h.getResponseCode(); if (s != 200) { InputStream in = h.getErrorStream(); return new Reply(s, in == null ? "" : new String(read(in, 65536), StandardCharsets.UTF_8)); }
+            byte[] file = read(h.getInputStream(), 12 << 20); boolean pdf = path.endsWith("pdf");
+            if (file.length < 4 || (pdf ? file[0] != '%' || file[1] != 'P' : file[0] != 'P' || file[1] != 'K')) return new Reply(502, "");   // not the kind of file asked for
+            try (java.io.FileOutputStream o = new java.io.FileOutputStream(to)) { o.write(file); }
+            return new Reply(200, pdf ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        } catch (IOException e) { return new Reply(0, ""); } finally { if (h != null) h.disconnect(); }
+    }
+
     /** status 0 means the phone is offline. */
     static Reply call(Context c, String method, String path, String body, String token) {
         String b = base(c);

@@ -80,6 +80,7 @@
         const c = cash[body.day || today()] = cash[body.day || today()] || { sales: [], count: null };
         if (!/^[\w-]{8,64}$/.test(body.request_id || '')) return err(400, 'validation', 'Missing request id.');
         if (S.done.has(body.request_id)) return ok(cashView(body.day || today()));
+        if (body.type === 'fix' || body.type === 'remove') { if (S.role !== 'owner') return err(403, 'forbidden', 'Only the owner can correct a sale.'); const e = needPin(); if (e) return e; const at = c.sales.findIndex(x => x.id === body.id); if (at < 0) return err(404, 'not_found', 'That sale is gone.'); if (body.type === 'remove') c.sales.splice(at, 1); else Object.assign(c.sales[at], { item: body.item, amount: r2(body.amount) }); S.done.add(body.request_id); return ok(cashView(body.day || today())); }
         const bad = a => !(a > 0) || a > 100000;
         if (body.type === 'count') { if (S.role !== 'owner') return err(403, 'forbidden', 'Only the owner can enter the count.'); if (body.amount !== 0 && bad(body.amount)) return err(400, 'validation', 'That amount does not look right.'); c.count = r2(body.amount); }
         else { if (!(body.items || []).length || body.items.some(i => !i.item || bad(i.amount))) return err(400, 'validation', 'That amount does not look right.'); const d = new Date(now()); body.items.forEach(i => c.sales.push({ id: 's' + (++S.seq), time: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`, person: S.role === 'staff' ? 'Esi' : 'Ama', item: i.item, amount: r2(i.amount) })); }
@@ -102,6 +103,7 @@
       if (k === 'GET /transactions') return ok({ day, items: list(day).reverse(), cursor: null });
       if (k === 'GET /cash') return ok(cashView(day));
       if (k === 'POST /transactions/category') { const e = needPin(); if (e) return e; const item = Object.values(days).flat().find(x => x.id === body.id), to = budget.find(b => b[0] === body.category); if (!item) return err(404, 'not_found', 'That payment is gone.'); if (!to || (to[1] === 'income') !== (item.direction === 'in')) return err(400, 'validation', 'That category does not fit this payment.'); item.category = to[0]; return ok({ item }); }
+      if (method === 'FILE') { const e = needPin(); return e || ok({ saved: true }); }
       if (k === 'GET /budget') return ok(budgetView());
       if (k === 'POST /budget') { const e = needPin(); if (e) return e; const name = String(body.category || '').trim(), at = budget.findIndex(b => b[0].toLowerCase() === name.toLowerCase());
         if (body.action === 'delete') { if (at < 0) return err(404, 'not_found', 'That category is gone.'); if (budgetView().lines[at].fixed) return err(400, 'validation', 'This category has to stay.'); budget.splice(at, 1); return ok(budgetView()); }

@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.RECEIVE_SMS"/>
     <!-- Updating itself, since it is installed outside the Play Store -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- Asked for with SMS reading, so that Android does not put the app to sleep and leave payments waiting -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
     <uses-feature android:name="android.hardware.telephony" android:required="false"/>
     <queries>

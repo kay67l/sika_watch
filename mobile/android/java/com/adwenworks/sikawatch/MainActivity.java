@@ -77,9 +77,27 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
         boolean ok = r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED;
-        if (code == 1) { prefs.edit().putBoolean("sms", ok).apply(); if (!ok && !shouldShowRequestPermissionRationale(Manifest.permission.RECEIVE_SMS)) openAppSettings(); }
+        if (code == 1) { SyncJob.soon(this); if (ok) stayAwake(); prefs.edit().putBoolean("sms", ok).apply(); if (!ok && !shouldShowRequestPermissionRationale(Manifest.permission.RECEIVE_SMS)) openAppSettings(); }
         if (code == 2) prefs.edit().putBoolean("notif", ok).apply();
         poke();
+    }
+    /** Asks Android, once, not to put the app to sleep: a sleeping app sends payments late. */
+    private void stayAwake() {
+        if (SyncJob.exempt(this)) return;
+        try { startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", getPackageName(), null))); } catch (android.content.ActivityNotFoundException e) { /* this phone has no such screen */ }
+    }
+
+    // ----- a month's records: downloaded to a private file, then copied to where the owner chooses
+    private static String saving;
+    private java.io.File records() { return new java.io.File(getCacheDir(), "records"); }
+    private void saved(String json) { String id = saving; saving = null; records().delete(); if (id != null) js("__done(\"" + id + "\",200," + json + ")"); }
+    @Override protected void onActivityResult(int code, int result, Intent d) {
+        if (code != 7) return; Uri to = result == RESULT_OK && d != null ? d.getData() : null; if (to == null) { saved("{\"saved\":false}"); return; }
+        work.execute(() -> {
+            try (java.io.InputStream in = new java.io.FileInputStream(records()); java.io.OutputStream out = getContentResolver().openOutputStream(to)) { byte[] b = new byte[16384]; int n; while ((n = in.read(b)) > 0) out.write(b, 0, n); }
+            catch (IOException | RuntimeException e) { saved("{\"saved\":false,\"failed\":true}"); return; }
+            saved("{\"saved\":true}");
+        });
     }
     private void openAppSettings() { startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null))); }
 
@@ -113,17 +131,18 @@ public final class MainActivity extends Activity {
             if (s != null && s.has("token")) { vault.put("token", s.getString("token")); vault.put("device", null); s.remove("token");
                 JSONObject u = s.optJSONObject("user"); String who = u == null || !"owner".equals(u.optString("role")) ? "" : u.optString("phone");
                 if (who.isEmpty() || !who.equals(prefs.getString("owner", ""))) forget();   // texts kept from before belong to someone else
-                prefs.edit().putString("owner", who).putBoolean("smsLinked", false).apply(); }
+                prefs.edit().putString("owner", who).remove("told.status").putBoolean("smsLinked", false).apply(); }
             if (path.equals("/devices") && o.has("device_token")) { vault.put("device", o.getString("device_token")); o.remove("device_token"); prefs.edit().putBoolean("smsLinked", o.optBoolean("sms")).apply(); SyncJob.soon(MainActivity.this); }
             return o;
         }
-        private void forget() { SmsQueue.clear(MainActivity.this); prefs.edit().putBoolean("sms", false).remove("sentAt").apply(); SyncJob.tell(MainActivity.this); }
+        private void forget() { SmsQueue.clear(MainActivity.this); prefs.edit().remove("told.permission").putBoolean("sms", false).remove("sentAt").apply(); SyncJob.tell(MainActivity.this); }
         @JavascriptInterface public String info() {
             JSONObject o = new JSONObject();
             try {
-                boolean can = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
+                boolean can = SyncJob.allowed(MainActivity.this);
                 o.put("signedIn", vault.get("token") != null).put("linked", vault.get("device") != null).put("sms", can && prefs.getBoolean("sms", false)).put("notif", prefs.getBoolean("notif", false)).put("auto", prefs.getBoolean("auto", true));
                 o.put("device", (Build.MANUFACTURER + " " + Build.MODEL).replaceAll("[^A-Za-z0-9 ._()+-]", "").trim());
+                o.put("smsLost", !can && prefs.getBoolean("sms", false)).put("exempt", SyncJob.exempt(MainActivity.this));
                 o.put("smsLinked", prefs.getBoolean("smsLinked", true)).put("waiting", prefs.getInt("waiting", 0)).put("sendStatus", prefs.getInt("sendStatus", 200)).put("sentAt", prefs.getLong("sentAt", 0)).put("online", SyncJob.online(MainActivity.this));
                 JSONObject u = new JSONObject(); boolean ready = Updater.ready(MainActivity.this);
                 u.put("state", ready && !"installing".equals(Updater.state) ? "ready" : Updater.state).put("name", prefs.getString("readyName", "")).put("notes", prefs.getString("readyNotes", "")); o.put("update", u);
@@ -140,7 +159,7 @@ public final class MainActivity extends Activity {
             if (!keep) { forget(); prefs.edit().remove("owner").putBoolean("notif", false).apply(); }
         }
         @JavascriptInterface public void sendNow() { SyncJob.soon(MainActivity.this); }
-        @JavascriptInterface public void setSms(boolean on) { runOnUiThread(() -> { if (on && checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED) requestPermissions(new String[] { Manifest.permission.RECEIVE_SMS }, 1); else { prefs.edit().putBoolean("sms", on).apply(); poke(); } }); }
+        @JavascriptInterface public void setSms(boolean on) { runOnUiThread(() -> { if (on && checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED) requestPermissions(new String[] { Manifest.permission.RECEIVE_SMS }, 1); else { prefs.edit().putBoolean("sms", on).apply(); if (on) stayAwake(); SyncJob.soon(MainActivity.this); poke(); } }); }
         @JavascriptInterface public void setNotif(boolean on) { runOnUiThread(() -> { if (on && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 2); else { prefs.edit().putBoolean("notif", on).apply(); poke(); } }); }
         @JavascriptInterface public void setAuto(boolean on) { prefs.edit().putBoolean("auto", on).apply(); }
         @JavascriptInterface public void checkUpdate() { Updater.state = "checking"; work.execute(() -> { Updater.check(MainActivity.this, true); poke(); }); }
@@ -150,6 +169,15 @@ public final class MainActivity extends Activity {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(uri)); if (i.resolveActivity(getPackageManager()) == null) return false;
             runOnUiThread(() -> startActivity(i)); return true;
         }
+        @JavascriptInterface public void download(String id, String path, String name) {
+            if (!id.matches("\\d{1,9}") || !name.matches("[a-z0-9-]{1,60}\\.(pdf|xlsx)")) return;
+            work.execute(() -> {
+                Net.Reply r = Net.download(MainActivity.this, path, vault.get("token"), records()); String json = "null";
+                if (r.status != 200) { try { json = new JSONObject(r.body).toString(); } catch (JSONException e) { /* no message */ } js("__done(\"" + id + "\"," + r.status + "," + json + ")"); return; }
+                saving = id; runOnUiThread(() -> { try { startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(r.body).putExtra(Intent.EXTRA_TITLE, name), 7); } catch (android.content.ActivityNotFoundException e) { saved("{\"saved\":false,\"failed\":true}"); } });
+            });
+        }
+        @JavascriptInterface public void stayAwake() { runOnUiThread(MainActivity.this::stayAwake); }
         /** Opens the payment page or WhatsApp in their own app. No other address is opened. */
         @JavascriptInterface public boolean openLink(String url) {
             if (url == null || !url.matches("https://(checkout\\.paystack\\.com|wa\\.me)/[A-Za-z0-9_/-]{1,100}")) return false;
