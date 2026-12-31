@@ -1,5 +1,5 @@
 {
-  "version": "draft-1",
+  "version": "draft-2",
   "draft": true,
   "privacy": {
     "title": "Privacy notice",
@@ -21,7 +21,7 @@
       { "title": "3. What you do", "text": "Keep your password, PIN and authenticator to yourself. Give setup codes only to your own staff. Tell your staff that their cash sales are recorded." },
       { "title": "4. What we can't promise", "text": "Sika Watch depends on the texts your phone receives and on other companies' services, so a payment can be late or missing. Check important payments in your MoMo wallet. Sika Watch is not a bank or an official account of your business. [Limits on responsibility to be added.]" },
       { "title": "5. Your records", "text": "Your records belong to you. You can download them for each month." },
-      { "title": "6. Stopping", "text": "You can stop at any time by telling us. [Notice and refunds to be decided.]" },
+      { "title": "6. Stopping", "text": "To stop, tell us 30 days before. Money you have already paid is not refunded." },
       { "title": "7. Changes and law", "text": "If this agreement changes, we ask you to agree again. The laws of Ghana apply." }
     ]
   }
