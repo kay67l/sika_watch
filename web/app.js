@@ -98,9 +98,9 @@ const SUBMIT = {
   async pin() {
     if (S.f.pin !== S.f.pin2) { delete S.f.pin2; throw new ApiError('validation', 'The two PINs are not the same.'); }
     try { const [r] = await Promise.all([api('POST', '/auth/activate', { code: S.f.code, phone: S.f.phone, password: S.f.password, pin: S.f.pin }), loadQr()]); Object.assign(S.f, { setup: r.setup_token, uri: r.totp_uri, secret: r.totp_secret }); go('totp'); }
-    catch (e) { if (/activation code|phone/i.test(e.message)) go('code'); else if (/password/i.test(e.message)) go('password'); throw e; }
+    catch (e) { if (/setup code|phone/i.test(e.message)) go('code'); else if (/password/i.test(e.message)) go('password'); throw e; }
   },
-  async totp() { let r; try { r = await api('POST', '/auth/activate/confirm', { setup_token: S.f.setup, code: S.f.totp }); } catch (e) { delete S.f.totp; throw e; } S.f = { codes: r.recovery_codes }; go('recovery'); },
+  async totp() { let r; try { r = await api('POST', '/auth/activate/confirm', { setup_token: S.f.setup, code: S.f.totp }); } catch (e) { delete S.f.totp; if (/setup code/i.test(e.message)) { delete S.f.code; go('code'); } throw e; } S.f = { codes: r.recovery_codes }; go('recovery'); },
   async setup() { const r = await api('POST', '/setup', { setup_key: S.f.setup_key, name: S.f.name, phone: S.f.phone }); S.f = { code: r.code, phone: r.phone }; history.replaceState(null, '', '/'); go('password'); }
 };
 function go(d) { S.door = d; S.err = ''; draw(); window.scrollTo(0, 0); const i = $('.door input'); if (i && d !== 'totp') i.focus({ preventScroll: true }); }

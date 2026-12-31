@@ -81,8 +81,8 @@ const DEVICE = { client: 'mobile', device_name: info().device || 'Phone' };
 const SUBMIT = {
   code: () => go('password'), password: () => go('pin'),
   async pin() { if (!/^\d{6}$/.test(S.f.pin)) throw new ApiError('', 'The PIN must be 6 numbers.'); if (S.f.pin !== S.f.pin2) throw new ApiError('', 'The two PINs are not the same.'); if (/^(\d)\1+$/.test(S.f.pin) || '01234567890 09876543210'.includes(S.f.pin)) throw new ApiError('', 'That PIN is too easy to guess. Choose another.');
-    const r = await api('POST', '/auth/activate', { code: S.f.code.trim(), phone: S.f.phone, password: S.f.password, pin: S.f.pin }); S.f.token = r.setup_token; S.f.uri = r.totp_uri; S.f.secret = r.totp_secret || (r.totp_uri.match(/secret=([A-Z2-7]+)/i) || [])[1]; go('totp'); },
-  async totp() { const r = await api('POST', '/auth/activate/confirm', { setup_token: S.f.token, code: S.f.totp.trim(), ...DEVICE }); S.f = { codes: r.recovery_codes }; go('recovery'); },
+    let r; try { r = await api('POST', '/auth/activate', { code: S.f.code.trim(), phone: S.f.phone, password: S.f.password, pin: S.f.pin }); } catch (e) { if (/phone number|setup code/i.test(e.message)) go('code'); else if (/password/i.test(e.message)) go('password'); throw e; } S.f.token = r.setup_token; S.f.uri = r.totp_uri; S.f.secret = r.totp_secret || (r.totp_uri.match(/secret=([A-Z2-7]+)/i) || [])[1]; go('totp'); },
+  async totp() { let r; try { r = await api('POST', '/auth/activate/confirm', { setup_token: S.f.token, code: S.f.totp.trim(), ...DEVICE }); } catch (e) { if (/setup code/i.test(e.message)) { delete S.f.code; go('code'); } throw e; } S.f = { codes: r.recovery_codes }; go('recovery'); },
   async login() { const r = await api('POST', '/auth/login', { phone: S.f.phone, password: S.f.password, ...DEVICE }); S.f = { phone: S.f.phone, challenge: r.challenge }; go('twofa'); },
   async twofa() { await api('POST', '/auth/2fa', { challenge: S.f.challenge, code: S.f.totp.trim(), ...DEVICE }); await enter(); }
 };
