@@ -126,6 +126,8 @@ public final class MainActivity extends Activity {
             } catch (JSONException e) { /* leave what we have */ }
             return o.toString();
         }
+        @JavascriptInterface public String odd() { return SmsQueue.odd(MainActivity.this).toString(); }
+        @JavascriptInterface public void decide(String id, boolean payment) { SmsQueue.decide(MainActivity.this, id, payment); if (payment) SyncJob.soon(MainActivity.this); }
         @JavascriptInterface public String get(String k) { return prefs.getString("page." + k, ""); }
         @JavascriptInterface public void set(String k, String v) { prefs.edit().putString("page." + k, v).apply(); }
         @JavascriptInterface public void signedOut() { vault.put("token", null); vault.put("device", null); SmsQueue.clear(MainActivity.this); prefs.edit().remove("after").putBoolean("sms", false).putBoolean("notif", false).apply(); }

@@ -25,6 +25,9 @@ The page never sees the token. Screenshots and the recent-apps preview are block
 Off until the owner turns it on in Settings, on the phone that holds the business SIM. A text is kept only if it comes from a
 network name (MTN MoMo, Telecel Cash, AT Money), not a phone number, **and** reads like a payment. Codes, PIN notices, adverts and
 personal messages are dropped on the phone. The app asks only for new messages, never for the inbox. Rules: `MomoFilter.java`.
+A text from the wallet that is about money but worded in a new way is held on the phone, and the owner is asked if it is a payment. When that
+happens, add the text (names and numbers replaced) to `tests/FilterTest.java` and to the parser's tests, then adjust `MomoFilter`.
+
 Kept messages wait, encrypted, until the backend confirms it has them. Turn the old SMS forwarder off on that phone, or payments arrive twice.
 
 ## Build

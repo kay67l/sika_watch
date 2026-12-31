@@ -138,7 +138,7 @@ function viewHome(d) {
   const c = d.cash || {}, max = l => Math.max(l.planned, l.actual, 1);
   return h`<section class="hero"><div>${dayBar()}<p class="lab">Money in</p><p class="big"><small>GHS</small>${money(d.money_in)}</p><p class="lab">MoMo ${money(d.momo_in)} and cash ${money(d.cash_in)}</p>
     <div class="ledger"><div><span>Money out</span><span class="num">${money(d.money_out)}</span></div><div><span>Fees and tax</span><span class="num">${money(d.fees)}</span></div><div class="net"><span>Left after costs</span><span class="num">${money(d.net)}</span></div></div></div></section>
-  <div class="wrap">${updateNote()}${smsNote()}
+  <div class="wrap">${updateNote()}${oddNote()}${smsNote()}
     ${c.missing > 0 ? note('bad', 'warn', `${ghs(c.missing)} of cash is missing`, `Staff logged ${ghs(c.logged)}. You counted ${ghs(c.counted)}.`, 'data-tab="cash"') : c.logged > 0 && c.counted === null ? note('warn', 'cash', 'Count today’s cash', `Staff have logged ${ghs(c.logged)} in cash sales.`, 'data-tab="cash"') : c.counted !== null && c.extra > 0 ? note('warn', 'warn', `${ghs(c.extra)} more cash than logged`, 'A sale may not have been logged.', 'data-tab="cash"') : c.counted !== null && c.logged > 0 ? note('ok', 'ok', 'Cash is complete', `${ghs(c.counted)} counted.`) : ''}
     <section class="sec"><header><h2>Against your budget</h2><button class="link" data-act="report">Full report</button></header>${d.lines.length ? h`<div class="rows">${d.lines.map(l => h`<div class="bud"><div><b>${l.category}</b><span class="num ${l.type === 'expense' && l.variance < 0 ? 'badt' : ''}">${money(l.actual)} <span class="soft">of ${money(l.planned)}</span></span></div><span class="tr"><i class="${l.type === 'income' ? (l.variance >= 0 ? 'good' : '') : l.variance < 0 ? 'over' : ''}" data-w="${Math.round(100 * l.actual / max(l))}"></i></span>${l.type === 'expense' && l.variance < 0 ? h`<p class="small badt">${ghs(-l.variance)} over budget</p>` : ''}</div>`)}</div>` : h`<p class="empty">No budget set yet.</p>`}</section>
     ${d.balance != null ? h`<p class="soft">Last MoMo balance seen: <b class="num">${ghs(d.balance)}</b></p>` : ''}</div>`;
@@ -158,6 +158,10 @@ function viewChecks(d) { const open = d.items.filter(c => ST[c.status]);
 const SUG = ['How much did I sell today?', 'What did I spend this week?', 'Who is my best customer?'];
 function viewAsk() { return h`<div class="chat">${S.chat.length ? S.chat.map(m => h`<p class="${m.me ? 'me' : 'bot'}">${m.t}</p>`) : h`<h2>Ask about your money</h2><div class="sug">${SUG.map(q => h`<button data-ask="${q}">${q}</button>`)}</div>`}${S.busy && h`<p class="bot">Checking…</p>`}</div>`; }
 const updateNote = () => { const u = demo ? null : info().update; if (!u) return ''; if (u.state === 'ready') return h`<div class="note info">${ic('phone')}<div><b>Version ${u.name} is ready</b>${u.notes}<button class="btn go" data-act="install">Restart to update</button></div></div>`; return ''; };
+// Texts from the MoMo wallet whose wording this version doesn't know. They stay on the phone until the owner decides
+const odd = () => { try { return N && !demo && !staff() ? JSON.parse(N.odd()) : []; } catch (e) { return []; } };
+const oddNote = () => { const n = odd().length; return n ? note('warn', 'warn', n === 1 ? 'A MoMo text needs a look' : `${n} MoMo texts need a look`, 'Their wording is new to Sika Watch. Tap to say if they are payments.', 'data-act="odd"') : ''; };
+const oddPaint = () => { const l = odd(); return h`<h2>Is this a payment?</h2><p class="soft">The networks change their wording now and then. Nothing here has left your phone.</p>${l.length ? l.map(m => h`<div class="rows"><div class="check"><p class="small soft">${m.from} · ${when(m.received_at)}</p><p class="lines">${m.text}</p><div class="two"><button class="btn ton" data-odd="no" data-id="${m.id}">Not a payment</button><button class="btn go" data-odd="yes" data-id="${m.id}">Send it in</button></div></div></div>`) : h`<p class="empty">Nothing left to look at.</p>`}<button class="btn txt" data-act="close">Close</button>`; };
 const smsNote = () => { const i = info(); return N && !demo && !staff() && !i.sms && N.get('smsAsked') !== '1' ? note('info', 'phone', 'Is the shop’s MoMo SIM in this phone?', 'Turn on MoMo SMS reading so payments log themselves.', 'data-act="settings"') : ''; };
 
 function drawApp() {
@@ -214,7 +218,7 @@ const ACT = {
   count() { const d = S.data.cash, id = rid(); S.err = ''; S.countId = id; sheet(() => h`<h2>Count the cash</h2><p class="soft">Count the notes and coins your staff handed over, then type the total. Don’t include your own cash sales.</p><form class="sec" data-form="count">${field('counted', 'Total counted, GHS', 'inputmode="decimal" autocomplete="off" required')}<p class="err" role="alert">${S.err}</p><button class="btn go">Check it</button></form><button class="btn txt" data-act="close">Not now</button>`); $('#counted').focus(); },
   async more() { const d = S.data.pay, r = await api('GET', `/transactions?day=${S.day}&cursor=${encodeURIComponent(d.cursor)}`); d.items.push(...r.items); d.cursor = r.cursor; draw(); },
   async sms() { const on = !info().sms; N.set('smsAsked', '1'); if (on) { const r = await api('POST', '/devices', { name: DEVICE.device_name, sms: true }); if (r) N.setSms(true); } else N.setSms(false); reopen(); },
-  staff: () => { newCode = null; S.err = ''; return staffSheet(); }, sub: () => { S.sub = null; S.subErr = ''; sheet(subPaint); return getSub(); },
+  staff: () => { newCode = null; S.err = ''; return staffSheet(); }, odd: () => sheet(oddPaint), sub: () => { S.sub = null; S.subErr = ''; sheet(subPaint); return getSub(); },
   async pay() { const r = await api('POST', '/subscription/pay', { months: S.months || 1 }); if (demo) return toast('In the real app the payment page opens here.'); if (N && N.openLink(r.url)) S.paying = true; else toast('The payment page could not be opened. Try again.'); },
   whatsapp: () => { if (!N || demo || !N.openLink('https://wa.me/' + S.sub.whatsapp.replace(/\D/g, ''))) toast('WhatsApp could not be opened.'); },
   async paid() { if (staff()) { S.unpaid = ''; draw(); return load(true); } await getSub(true); if (S.unpaid) toast(S.subErr || 'No payment seen yet. It can take a minute.'); },
@@ -229,6 +233,7 @@ document.addEventListener('click', e => {
   if (d.agent) { S.agent = d.agent; S.tab = tabs()[0].id; closeSheet(); draw(); return load(); }
   if (d.ask) return ask(d.ask);
   if (d.check) return guard(async () => { b.disabled = true; try { await api('POST', `/payment-checks/${d.id}/${d.check}`); toast(d.check === 'confirm' ? 'Confirmed' : 'Rejected'); delete S.data.home; await load(); } finally { b.disabled = false; } });
+  if (d.odd) { N.decide(d.id, d.odd === 'yes'); toast(d.odd === 'yes' ? 'Sent to your records' : 'Removed'); if (odd().length) drawSheet(); else closeSheet(); return draw(); }
   if (d.months) { S.months = Number(d.months); return S.sheet ? drawSheet() : draw(); }
   if (d.unstaff) return guard(async () => { await api('DELETE', '/staff/' + d.unstaff); toast('Removed. Their phone is signed out.'); newCode = null; await staffSheet(); });
   if (d.kick) return guard(async () => { await api('DELETE', '/auth/sessions/' + d.kick); toast('Signed out of that device'); reopen(); });

@@ -14,8 +14,9 @@ public final class SmsReceiver extends BroadcastReceiver {
         if (parts == null || parts.length == 0 || parts[0] == null) return;
         String from = parts[0].getOriginatingAddress(); StringBuilder text = new StringBuilder();
         for (SmsMessage m : parts) if (m != null && m.getMessageBody() != null) text.append(m.getMessageBody());
-        if (!MomoFilter.isMomo(from, text.toString())) return;
-        SmsQueue.add(c, from, text.toString(), parts[0].getTimestampMillis());
-        SyncJob.soon(c);
+        MomoFilter.Kind kind = MomoFilter.sort(from, text.toString()); if (kind == MomoFilter.Kind.DROP) return;
+        boolean odd = kind == MomoFilter.Kind.ODD; SmsQueue.add(c, odd ? SmsQueue.ODD : SmsQueue.READY, from, text.toString(), parts[0].getTimestampMillis());
+        if (odd) { Notes.show(c, 4, "A MoMo text needs a look", "Sika Watch did not know its wording. Open the app to say if it is a payment."); MainActivity.poke(); }
+        else SyncJob.soon(c);
     }
 }

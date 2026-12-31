@@ -42,7 +42,7 @@ public class AppTest {
     @Before public void start() throws Exception { c = RuntimeEnvironment.getApplication(); Security.removeProvider("AndroidKeyStore"); Security.addProvider(new Fake()); KEYS.clear(); SEEN.clear(); Updater.state = ""; java.lang.reflect.Field f = Net.class.getDeclaredField("base"); f.setAccessible(true); f.set(null, "https://api.example"); backend = (m, p, a, b) -> new Object[] { 500, "{}" }; }
 
     static boolean until(java.util.concurrent.Callable<Boolean> t) throws Exception { for (int i = 0; i < 200; i++) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); if (t.call()) return true; Thread.sleep(10); } return false; }
-    void add(String text, long at) { SmsQueue.add(c, "MobileMoney", text, at); }
+    void add(String text, long at) { SmsQueue.add(c, SmsQueue.READY, "MobileMoney", text, at); }
 
     @Test public void vaultKeepsNothingReadable() { Vault v = new Vault(c); assertTrue(v.put("token", "secret-token")); assertEquals("secret-token", new Vault(c).get("token")); assertFalse(c.getSharedPreferences("vault", 0).getAll().toString().contains("secret")); v.put("token", null); assertNull(v.get("token")); }
 
@@ -51,6 +51,11 @@ public class AppTest {
         backend = (m, p, a, b) -> { assertEquals("Bearer dev", a); assertEquals("/sms", p); if (calls[0]++ == 0) return new Object[] {0, ""}; try { JSONArray q = new JSONObject(b).getJSONArray("messages"), ok = new JSONArray(); for (int i = 0; i < q.length(); i++) { JSONObject o = q.getJSONObject(i); got.add(o.getString("text")); assertTrue(o.getString("id").matches("[A-Za-z0-9_:.-]{1,100}")); assertTrue(o.getString("received_at").endsWith("Z")); ok.put(o.getString("id")); } return new Object[] {200, new JSONObject().put("accepted", ok).toString()}; } catch (JSONException e) { throw new RuntimeException(e); } };
         assertEquals(0, SmsQueue.send(c, "dev")); assertEquals(200, SmsQueue.send(c, "dev")); assertEquals(Arrays.asList("one", "two"), got); assertEquals(200, SmsQueue.send(c, "dev")); assertEquals(2, calls[0]); }
 
+    @Test public void oddTextsStayUntilTheOwnerDecides() throws Exception {
+        List<String> got = new ArrayList<>(); backend = (m, p, a, b) -> { try { org.json.JSONArray in = new JSONObject(b).getJSONArray("messages"), ids = new org.json.JSONArray(); for (int i = 0; i < in.length(); i++) { got.add(in.getJSONObject(i).getString("text")); ids.put(in.getJSONObject(i).getString("id")); } return new Object[] {200, "{\"accepted\":" + ids + "}"}; } catch (org.json.JSONException e) { throw new AssertionError(e); } };
+        SmsQueue.add(c, SmsQueue.ODD, "T-CASH", "yes", 1); SmsQueue.add(c, SmsQueue.ODD, "T-CASH", "no", 2); assertEquals(200, SmsQueue.send(c, "dev")); assertTrue(got.isEmpty());
+        SmsQueue.decide(c, SmsQueue.odd(c).getJSONObject(1).getString("id"), false); SmsQueue.decide(c, SmsQueue.odd(c).getJSONObject(0).getString("id"), true); assertEquals(0, SmsQueue.odd(c).length());
+        assertEquals(200, SmsQueue.send(c, "dev")); assertEquals(Arrays.asList("yes"), got); }
     @Test public void oneBadMessageDoesNotBlockTheRest() throws Exception {
         for (int i = 0; i < 25; i++) add("m" + i, i); List<String> got = new ArrayList<>();
         backend = (m, p, a, b) -> { try { JSONArray q = new JSONObject(b).getJSONArray("messages"), ok = new JSONArray(); assertTrue(q.length() <= 20); if (b.contains("\"m3\"")) return new Object[] {400, "{}"}; for (int i = 0; i < q.length(); i++) { got.add(q.getJSONObject(i).getString("text")); ok.put(q.getJSONObject(i).getString("id")); } return new Object[] {200, new JSONObject().put("accepted", ok).toString()}; } catch (JSONException e) { throw new RuntimeException(e); } };
