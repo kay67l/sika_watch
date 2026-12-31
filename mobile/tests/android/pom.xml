@@ -1,0 +1,11 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
+  <groupId>com.adwenworks</groupId><artifactId>sika-watch-tests</artifactId><version>1</version>
+  <properties><maven.compiler.release>17</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties>
+  <dependencies>
+    <dependency><groupId>org.robolectric</groupId><artifactId>robolectric</artifactId><version>4.18.1</version><exclusions><exclusion><groupId>androidx.test</groupId><artifactId>monitor</artifactId></exclusion><exclusion><groupId>androidx.test.espresso</groupId><artifactId>espresso-idling-resource</artifactId></exclusion></exclusions></dependency>
+    <dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version></dependency>
+    <dependency><groupId>org.robolectric</groupId><artifactId>android-all</artifactId><version>16-robolectric-13921718</version><scope>provided</scope></dependency>
+  </dependencies>
+  <build><sourceDirectory>../../build/src</sourceDirectory>
+    <plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version><configuration><argLine>-Xmx2g</argLine><systemPropertyVariables><robolectric.enabledSdks>${sdk}</robolectric.enabledSdks><robolectric.dependency.repo.url>${sika.repo}</robolectric.dependency.repo.url></systemPropertyVariables></configuration></plugin></plugins></build>
+</project>
