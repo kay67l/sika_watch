@@ -37,7 +37,8 @@ async function ask(env, sub, name, body = {}) {
 function read(answer) {
   const free = answer.freeDays > 0 && answer.start ? new Date(Date.parse(answer.start) + answer.freeDays * DAY).toISOString().slice(0, 10) : null;
   const until = answer.blocked ? null : [answer.until, free].filter(Boolean).sort().at(-1) ?? null;
-  return { active: !answer.blocked && !!until && until >= today(), until, blocked: !!answer.blocked, price: answer.price / 100, currency: answer.currency,
+  // free: these are the free days, nothing was paid yet
+  return { active: !answer.blocked && !!until && until >= today(), until, free: !!until && until === free && answer.until !== free, blocked: !!answer.blocked, price: answer.price / 100, currency: answer.currency,
     how_to_pay: answer.howToPay || '', whatsapp: answer.whatsapp || '', online: !!answer.online };
 }
 
@@ -66,7 +67,7 @@ export async function subscription(env, shopId, now = false) {
 export async function needPaid(c) {
   if (c.session.user.role === 'admin') return;
   const s = await subscription(c.env, c.session.user.shop_id);
-  if (!s.active) fail(402, 'subscription_required', c.session.user.role === 'staff' ? 'Sika Watch is not paid for. Please tell the owner.' : s.blocked ? 'This account has been stopped. Please contact Sika Watch.' : s.until ? 'Your subscription has ended. Pay to open your figures again.' : 'Pay for the first month to open Sika Watch.');
+  if (!s.active) fail(402, 'subscription_required', c.session.user.role === 'staff' ? 'Sika Watch is not paid for. Please tell the owner.' : s.blocked ? 'This account has been stopped. Please contact Sika Watch.' : s.free ? 'Your free days have ended. Pay to open your figures.' : s.until ? 'Your subscription has ended. Pay to open your figures again.' : 'Pay for the first month to open Sika Watch.');
 }
 export async function mySubscription(c) {
   if (c.session.user.role !== 'owner') fail(403, 'forbidden', 'Only the owner can see this.');

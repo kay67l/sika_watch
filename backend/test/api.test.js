@@ -20,7 +20,7 @@ async function subs(url, o) {
   const b = JSON.parse(o.body), name = url.split('/').pop(), say = (j, status = 200) => Response.json(j, { status });
   if (subsDown) throw new Error('unreachable');
   assert.equal(b.app, 'sika-watch'); assert.match(b.device, /^[0-9a-f]{16}$/);
-  const answer = p => ({ price: 19759, currency: 'GHS', freeDays: 0, start: '2026-01-01', howToPay: 'MoMo', whatsapp: '', online: false, name: p.name, phone: p.phone, until: p.blocked ? null : p.until, blocked: !!p.blocked });
+  const answer = p => ({ price: 19759, currency: 'GHS', freeDays: p.freeDays ?? 0, start: p.start ?? '2026-01-01', howToPay: 'MoMo', whatsapp: '', online: false, name: p.name, phone: p.phone, until: p.blocked ? null : p.until, blocked: !!p.blocked });
   const open = p => { const t = crypto.randomUUID(); for (const k in tokens) if (tokens[k] === p) delete tokens[k]; tokens[t] = p; return say({ ...answer(p), token: t }); };
   if (name === 'join') { assert.match(b.phone, /^\d{9,15}$/); assert.match(b.key, /^[0-9a-f]{64}$/); return people[b.phone] ? say({ error: 'taken' }, 409) : open(people[b.phone] = { phone: b.phone, name: b.name, key: b.key, until: paidByDefault }); }
   if (name === 'login') return people[b.phone]?.key === b.key ? open(people[b.phone]) : say({ error: 'no_match' }, 401);
@@ -309,6 +309,19 @@ test('subscription: shops appear in the manager, unpaid closes the figures, a fa
   for (const k in tokens) delete tokens[k]; assert.equal((await fresh()).json.active, true, 'signs in again by itself');
   p.key = 'someone else'; for (const k in tokens) delete tokens[k]; assert.equal((await fresh()).json.active, false, 'an account made outside does not give free use');
   delete people['233241234567']; paidByDefault = null; assert.equal((await fresh()).json.active, false); people['233241234567'].until = '2099-01-01'; await fresh();
+});
+
+test('7 free days: open without paying, says so, closes afterwards, opens again when paid', async () => {
+  await pin(ama.token);
+  const p = people['233241234567'], was = { ...p }, day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), get = async x => (await api('GET', x, { token: ama.token })), sub = async () => (await get('/subscription?refresh=1')).json;
+  Object.assign(p, { freeDays: 7, start: day(0), until: null });   // a shop that joined today and never paid
+  let s = await sub(); assert.deepEqual([s.active, s.free, s.until], [true, true, day(7)]); assert.equal((await get('/summary')).status, 200);
+  p.start = day(-7); s = await sub(); assert.deepEqual([s.active, s.free], [true, true], 'the 7th day after joining is the last one');
+  p.start = day(-8); s = await sub(); assert.deepEqual([s.active, s.free], [false, true]);
+  const shut = await get('/summary'); assert.equal(shut.code, 'subscription_required'); assert.match(shut.json.error.message, /free days have ended/);
+  assert.equal((await get('/me')).status, 200); assert.equal((await get('/budget')).code, 'subscription_required');
+  p.until = day(30); s = await sub(); assert.deepEqual([s.active, s.free, s.until], [true, false, day(30)]); assert.equal((await get('/summary')).status, 200);
+  Object.assign(p, was, { freeDays: 0, start: undefined }); await sub();
 });
 
 test('the admin adds a shop, and pressing again never opens it to someone else', async () => {

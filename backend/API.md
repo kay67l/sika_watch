@@ -13,7 +13,7 @@ Errors: `{"error":{"code","message"}}` with a sentence that can be shown as it i
 | 403 | `invalid_code` | Wrong PIN or activation code. A wrong PIN carries `tries_left` |
 | 403 | `forbidden` | Not for this role |
 | 423 | `locked` | Too many wrong tries. Carries `retry_minutes` |
-| 429 / 400 / 409 / 502 | `rate_limited` / `validation` / `validation` / `upstream` | Show the message |
+| 429 / 400 / 409 / 502 / 503 | `rate_limited` / `validation` / `validation` / `upstream` | Show the message |
 
 Amounts are numbers in GHS. Days are `YYYY-MM-DD` in Ghana time. Times are ISO strings.
 
@@ -70,7 +70,7 @@ PIN = needs a PIN entered in the last 5 minutes. Owner only, except `/cash`.
 | Route | |
 |---|---|
 | `GET /me` | `session` without the token, and `agents:[{id,name,status:"on"/"soon"/"off"}]` |
-| `GET /subscription` (`?refresh=1` asks again now) owner | `active, connected, until, blocked, price, currency, how_to_pay, whatsapp, online` |
+| `GET /subscription` (`?refresh=1` asks again now) owner | `active, connected, until, free` (true during the free days)`, blocked, price, currency, how_to_pay, whatsapp, online` |
 | `POST /subscription/pay` `{months}` owner | `url` (Paystack), `amount, currency`. Only when `online` is true |
 | `GET /staff`, `POST /staff` `{name,phone}` PIN, `DELETE /staff/:id` PIN | `staff[]`; `code, expires_at` to give to that person; `ok` |
 | `GET /push/key`, `POST /push/subscribe` `{endpoint}`, `DELETE /push/subscribe?endpoint=` | Browser notifications |

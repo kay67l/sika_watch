@@ -134,6 +134,7 @@ const note = (kind, icon, title, text, act) => act ? h`<button class="note ${kin
 const cashNote = c => !c ? '' : c.missing > 0 ? note('bad', 'warn', `${ghs(c.missing)} of cash is missing`, `It should have been ${ghs(c.counted + c.missing)}. You counted ${ghs(c.counted)}.`, 'data-tab="cash"') : c.logged > 0 && c.counted == null ? note('warn', 'cash', S.day === today() ? 'Count today’s cash' : 'Cash was not counted', `Staff logged ${ghs(c.logged)} in cash sales.`, 'data-tab="cash"') : c.counted != null && c.logged > 0 ? note('ok', 'ok', 'Cash is complete', `${ghs(c.counted)} counted.`) : '';
 function subNote() {
   const s = S.sub; if (!s?.connected || !s.until || !s.active) return ''; const left = Math.round((Date.parse(s.until) - Date.parse(today())) / 864e5);
+  if (s.free) return note(left <= 2 ? 'warn' : 'info', 'ok', `Free until ${dateText(s.until)}`, left === 0 ? 'Today is the last free day. Pay to keep your figures open.' : `${left} ${left === 1 ? 'day' : 'days'} left. You pay nothing until then.`, 'data-act="paySheet"');
   return left <= 5 ? note('warn', 'warn', left === 0 ? 'Your subscription ends today' : `Your subscription ends in ${left} ${left === 1 ? 'day' : 'days'}`, 'Pay now so that nothing stops.', 'data-act="paySheet"') : '';
 }
 function chart(hours) {
@@ -218,7 +219,7 @@ const PUSH = { on: 'On for this browser. No amounts are shown.', off: 'Tells you
 function viewSettings(d) {
   const s = S.sub, others = d.sessions.some(x => !x.current);
   return h`<div class="wrap two-col">
-  ${owner() && h`<section class="sec"><h2>Subscription</h2><div class="rows">${s?.connected ? line('paySheet', s.active ? `Paid until ${dateText(s.until, { year: 'numeric' })}` : 'Not paid', s.price ? `${ghs(s.price)} a month` : '') : h`<div class="row soft">${s ? 'Your account is open.' : 'Loading…'}</div>`}</div></section>`}
+  ${owner() && h`<section class="sec"><h2>Subscription</h2><div class="rows">${s?.connected ? line('paySheet', s.active ? `${s.free ? 'Free' : 'Paid'} until ${dateText(s.until, { year: 'numeric' })}` : 'Not paid', s.price ? `${ghs(s.price)} a month` : '') : h`<div class="row soft">${s ? 'Your account is open.' : 'Loading…'}</div>`}</div></section>`}
   ${owner() && h`<section class="sec"><header><h2>Staff</h2><button class="link" data-act="addStaff">Add staff</button></header><div class="rows">${d.staff.length ? d.staff.map(x => h`<div class="row"><div class="m"><b>${x.name}</b><p>${x.phone}</p></div><button class="link dan" data-fire="${x.id}" data-name="${x.name}">Remove</button></div>`) : h`<div class="row soft">Staff can log cash sales. They never see your figures.</div>`}</div></section>`}
   <section class="sec"><h2>This device</h2><div class="rows">${!staff() && (d.push === 'on' || d.push === 'off' ? sw('push', d.push === 'on', 'Alerts', PUSH[d.push]) : h`<div class="row"><div class="m"><b>Alerts</b><p>${PUSH[d.push]}</p></div></div>`)}${installEvent && line('install', 'Install Sika Watch', 'Opens like an app, from your home screen or desktop.')}${line('checkUpdate', 'Check for updates', `You have version ${CFG.version}. New versions arrive by themselves.`)}${line('newsAgain', 'What’s new', '')}</div></section>
   <section class="sec"><h2>Security</h2><div class="rows">${line('newPassword', 'Change password', '')}${line('newPin', 'Change PIN', '')}</div></section>
@@ -233,7 +234,7 @@ const payWays = s => h`${s.price > 0 && h`<p class="price"><span class="num">${g
   ${s.online && h`<div class="field"><label for="months">How many months?</label><select id="months">${[1, 2, 3, 6, 12].map(n => h`<option value="${n}">${n} ${n === 1 ? 'month' : 'months'}, ${ghs(n * s.price)}</option>`)}</select></div><button class="btn go" data-act="payOnline">Pay online</button>`}
   ${s.whatsapp && h`<a class="btn ton" target="_blank" rel="noopener noreferrer" href="https://wa.me/${String(s.whatsapp).replace(/\D/g, '')}">Message us on WhatsApp</a>`}${!s.online && !s.how_to_pay && !s.whatsapp && h`<p class="soft">Please contact Sika Watch to pay.</p>`}
   <button class="btn txt" data-act="subAgain">I have paid, check again</button>`;
-const payBody = () => h`<h2>Your subscription</h2><p class="soft">${S.sub.until ? `Paid until ${dateText(S.sub.until, { year: 'numeric' })}.` : ''}</p>${payWays(S.sub)}<button class="btn txt" data-act="close">Close</button>`;
+const payBody = () => h`<h2>Your subscription</h2><p class="soft">${S.sub.until ? `${S.sub.free ? 'Free' : 'Paid'} until ${dateText(S.sub.until, { year: 'numeric' })}.${S.sub.free ? ' If you pay earlier, the paid month starts after the free days.' : ''}` : ''}</p>${payWays(S.sub)}<button class="btn txt" data-act="close">Close</button>`;
 const viewUnpaid = () => h`<div class="wrap narrow"><div class="paybox">${tpl('t-icon', 'mark')}<h1>${staff() ? 'Not open right now' : 'Open your figures'}</h1><p class="soft">${S.unpaid}</p>${owner() ? (S.sub ? (S.sub.blocked ? '' : payWays(S.sub)) : h`<div class="sk"></div>`) : ''}${owner() && h`<p class="small soft">Your payments are still being recorded, so nothing is lost.</p>`}<button class="btn txt dan" data-act="signOut">Sign out</button></div></div>`;
 
 /* ---------- Sika Watch's own admin: sets shops up, never sees figures ---------- */
@@ -347,7 +348,7 @@ const ACT = {
   async push() { if (S.data.settings.push === 'on') await pushOff(); else await pushOn(); S.data.settings.push = await pushState(); draw(); },
   async install() { const e = installEvent; installEvent = null; if (e) { e.prompt(); await e.userChoice; draw(); } }, newsAgain: () => news(true),
   async checkUpdate() { if (!reg) return toast('This browser always opens the newest version.'); try { await reg.update(); } catch { return toast('You are offline. Try again later.'); } if (!reg.installing && !reg.waiting) toast('You have the newest version.'); },
-  paySheet: () => { if (S.sub?.connected) sheet(payBody); }, async subAgain() { await loadSub(true); if (S.sub && !S.unpaid) toast(S.sub.until ? `Paid until ${dateText(S.sub.until)}` : 'Your account is open.'); else if (S.unpaid) toast('No payment seen yet. It can take a few minutes.'); },
+  paySheet: () => { if (S.sub?.connected) sheet(payBody); }, async subAgain() { await loadSub(true); if (S.sub && !S.unpaid) toast(S.sub.until ? `${S.sub.free ? 'Free' : 'Paid'} until ${dateText(S.sub.until)}` : 'Your account is open.'); else if (S.unpaid) toast('No payment seen yet. It can take a few minutes.'); },
   async payOnline() { const r = await api('POST', '/subscription/pay', { months: Number($('#months').value) }); location.href = r.url; },
   async yes() { const run = S.yes; await run(); }
 };

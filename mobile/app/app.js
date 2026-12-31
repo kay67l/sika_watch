@@ -88,7 +88,7 @@ const SUBMIT = {
 };
 function go(d) { S.door = d; S.err = ''; draw(); const i = $('#view input'); if (i && d !== 'totp') i.focus(); }
 async function enter() { S.f = {}; S.in = true; S.locked = false; S.tab = ''; S.data = {}; S.day = today(); S.me = null; draw(); await loadMe(); }
-async function loadMe() { try { const me = await api('GET', '/me'); if (me.user.role === 'admin') return signedOut('This is an admin account. Please use the web app for it.'); S.me = me; S.tab = tab().id; S.meErr = ''; draw(); load(); linkPhone(); setTimeout(news, 600); } catch (e) { if (e.code !== 'handled') { S.meErr = e.message; draw(); } } }
+async function loadMe() { try { const me = await api('GET', '/me'); if (me.user.role === 'admin') return signedOut('This is an admin account. Please use the web app for it.'); S.me = me; S.tab = tab().id; S.meErr = ''; draw(); load(); if (!staff()) getSub(); linkPhone(); setTimeout(news, 600); } catch (e) { if (e.code !== 'handled') { S.meErr = e.message; draw(); } } }
 // A separate, weaker key for work in the background: it can send MoMo SMS and read alerts, nothing else
 const linkPhone = () => { if (!N || demo || staff()) return; const i = info(); if (!i.linked) raw('POST', '/devices', { name: DEVICE.device_name }).then(() => { if (S.in && !S.locked) draw(); }); };
 const linkSms = async () => { await api('POST', '/devices', { name: DEVICE.device_name, sms: true }); N.sendNow(); draw(); };
@@ -116,12 +116,17 @@ function unpaid(msg) { if (!S.in || S.locked) return; closeSheet(false); S.data 
 async function getSub(now) {
   try { S.sub = await api('GET', '/subscription' + (now ? '?refresh=1' : '')); S.subErr = ''; } catch (e) { if (e.code === 'handled') return; S.subErr = e.message; }
   if (S.unpaid && S.sub && S.sub.active) { S.unpaid = ''; toast('Thank you. Your shop is open.'); draw(); return load(); }
-  if (S.sheet === subPaint) drawSheet(); else if (S.unpaid && !S.locked && !S.sheet) draw();
+  if (S.sheet === subPaint) drawSheet(); else if (!S.locked && !S.sheet && (S.unpaid || tab().id === 'home' && subNote())) draw();
+}
+function subNote() {
+  const s = S.sub; if (!s || !s.active || !s.until) return ''; const left = Math.round((Date.parse(s.until) - Date.parse(today())) / 864e5), days = `${left} ${left === 1 ? 'day' : 'days'}`;
+  if (s.free) return note(left <= 2 ? 'warn' : 'info', 'ok', `Free until ${longDay(s.until)}`, left === 0 ? 'Today is the last free day. Pay to keep your figures open.' : `${days} left. You pay nothing until then.`, 'data-act="sub"');
+  return left <= 5 ? note('warn', 'warn', left === 0 ? 'Your subscription ends today' : `Your subscription ends in ${days}`, 'Pay now so that nothing stops.', 'data-act="sub"') : '';
 }
 const payBox = () => { const u = S.sub; if (!u) return S.subErr ? h`<p class="err" role="alert">${S.subErr}</p>` : h`<div class="sk"></div>`; const n = S.months || 1;
   return h`${!u.blocked && u.price > 0 && h`<p class="big"><small>${u.currency}</small>${money(u.price * n)}</p>${u.online ? h`<div class="months" role="group" aria-label="How many months">${[1, 3, 6, 12].map(m => h`<button data-months="${m}" aria-pressed="${m === n ? 'true' : 'false'}">${m} ${m === 1 ? 'month' : 'months'}</button>`)}</div><button class="btn go" data-act="pay">Pay now</button>` : h`<p class="soft">for one month</p>`}`}${!u.blocked && u.how_to_pay && h`<div class="note info">${ic('cash')}<div><b>How to pay</b><span class="lines">${u.how_to_pay}</span></div></div>`}${u.whatsapp && h`<button class="btn ton" data-act="whatsapp">Message Sika Watch on WhatsApp</button>`}`; };
 const viewUnpaid = () => h`<div class="wrap pay"><h1>${staff() ? 'Closed for now' : S.sub && S.sub.blocked ? 'Account stopped' : 'Open your shop'}</h1><p>${S.unpaid}</p>${!staff() && h`${payBox()}${info().sms && h`<p class="soft small">MoMo messages from this phone are still being saved, so your records will have no gap.</p>`}`}<button class="btn ${staff() ? 'ton' : 'txt'}" data-act="paid">${staff() ? 'Try again' : 'I have paid'}</button></div>`;
-const subPaint = () => h`<h2>Your subscription</h2>${S.sub && S.sub.until && h`<p class="soft">Paid until ${longDay(S.sub.until)}.</p>`}${payBox()}<button class="btn txt" data-act="close">Close</button>`;
+const subPaint = () => h`<h2>Your subscription</h2>${S.sub && S.sub.until && h`<p class="soft">${S.sub.free ? 'Free' : 'Paid'} until ${longDay(S.sub.until)}.${S.sub.free ? ' If you pay earlier, the paid month starts after the free days.' : ''}</p>`}${payBox()}<button class="btn txt" data-act="close">Close</button>`;
 
 /* ---------- staff: the owner makes a code, the staff member sets up their own phone with it ---------- */
 let team = null, newCode = null;
@@ -161,7 +166,7 @@ function viewHome(d) {
   const c = d.cash || {}, max = l => Math.max(l.planned, l.actual, 1);
   return h`<section class="hero"><div>${dayBar()}<p class="lab">Money in</p><p class="big"><small>GHS</small>${money(d.money_in)}</p><p class="lab">MoMo ${money(d.momo_in)} and cash ${money(d.cash_in)}</p>
     <div class="ledger"><div><span>Money out</span><span class="num">${money(d.money_out)}</span></div><div><span>Fees and tax</span><span class="num">${money(d.fees)}</span></div><div class="net"><span>Left after costs</span><span class="num">${money(d.net)}</span></div></div></div></section>
-  <div class="wrap">${updateNote()}${waitNote()}${phonesNote(d.phones)}${oddNote()}${smsNote()}
+  <div class="wrap">${updateNote()}${subNote()}${waitNote()}${phonesNote(d.phones)}${oddNote()}${smsNote()}
     ${c.missing > 0 ? note('bad', 'warn', `${ghs(c.missing)} of cash is missing`, `Staff logged ${ghs(c.logged)}. You counted ${ghs(c.counted)}.`, 'data-tab="cash"') : c.logged > 0 && c.counted === null ? note('warn', 'cash', 'Count today’s cash', `Staff have logged ${ghs(c.logged)} in cash sales.`, 'data-tab="cash"') : c.counted !== null && c.extra > 0 ? note('warn', 'warn', `${ghs(c.extra)} more cash than logged`, 'A sale may not have been logged.', 'data-tab="cash"') : c.counted !== null && c.logged > 0 ? note('ok', 'ok', 'Cash is complete', `${ghs(c.counted)} counted.`) : ''}
     <section class="sec"><header><h2>Against your budget</h2><button class="link" data-act="report">Full report</button></header>${d.lines.length ? h`<div class="rows">${d.lines.map(l => h`<div class="bud"><div><b>${l.category}</b><span class="num ${l.type === 'expense' && l.variance < 0 ? 'badt' : ''}">${money(l.actual)} <span class="soft">of ${money(l.planned)}</span></span></div><span class="tr"><i class="${l.type === 'income' ? (l.variance >= 0 ? 'good' : '') : l.variance < 0 ? 'over' : ''}" data-w="${Math.round(100 * l.actual / max(l))}"></i></span>${l.type === 'expense' && l.variance < 0 ? h`<p class="small badt">${ghs(-l.variance)} over budget</p>` : ''}</div>`)}</div>` : h`<p class="empty">No budget set yet.</p>`}<button class="btn ton" data-act="budget">Change the budget</button></section>
     ${d.balance != null ? h`<p class="soft">Last MoMo balance seen: <b class="num">${ghs(d.balance)}</b></p>` : ''}</div>`;
