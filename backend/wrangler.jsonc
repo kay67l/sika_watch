@@ -17,6 +17,8 @@
     // Contact shown to the browser push services, as RFC 8292 asks: mailto: or https:
     "PUSH_CONTACT": "https://github.com/kay67l/momo-agent"
   },
+  // Looks for phones that stopped reading MoMo texts
+  "triggers": { "crons": ["*/30 * * * *"] },
   "observability": { "enabled": true }
   // Secrets (npx wrangler secret put NAME): MASTER_KEY, N8N_KEY, HOOK_KEY, SETUP_KEY, VAPID_PRIVATE_JWK. See README.md
 }

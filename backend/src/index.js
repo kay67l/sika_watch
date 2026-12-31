@@ -4,6 +4,7 @@ import { same } from './crypto.js';
 import * as A from './auth.js';
 import * as S from './shop.js';
 import * as P from './alerts.js';
+import * as D from './phones.js';
 import * as B from './subscription.js';
 
 // [method, path, who, handler]. who: open = nobody signed in, user = signed in, idle = signed in but may be locked,
@@ -30,9 +31,14 @@ const ROUTES = [
   ['GET', '/me', 'user', async c => ({ ...await A.me(c), agents: await S.agents(c) })],
   ['GET', '/summary', 'paid', S.summary],
   ['GET', '/transactions', 'paid', S.transactions],
+  ['POST', '/transactions/category', 'paid', S.moveTransaction],
+  ['GET', '/budget', 'paid', S.budget],
+  ['POST', '/budget', 'paid', S.changeBudget],
   ['GET', '/report', 'paid', S.report],
+  ['GET', '/records', 'paid', S.records],
   ['GET', '/cash', 'paid', S.cash],
   ['POST', '/cash', 'paid', S.addCash],
+  // Only for phone apps 1.2 and older: newer apps have no payment checks
   ['GET', '/payment-checks', 'paid', S.checks],
   ['POST', '/payment-checks/:id/confirm', 'paid', (c, b, id) => S.decideCheck(c, id, 'confirm')],
   ['POST', '/payment-checks/:id/reject', 'paid', (c, b, id) => S.decideCheck(c, id, 'reject')],
@@ -47,6 +53,7 @@ const ROUTES = [
   ['DELETE', '/push/subscribe', 'user', P.unsubscribe],
   ['POST', '/devices', 'user', P.addDevice],
   ['GET', '/alerts', 'device', (c, b, id, d) => P.listAlerts(c, d.user_id)],
+  ['POST', '/devices/status', 'device', (c, b, id, d) => D.checkIn(c, d, b)],
   ['POST', '/sms', 'device', (c, b, id, d) => P.receiveSms(c, d, b, S.callShop)],
   ['GET', '/app/version', 'open', async c => {
     const r = await c.env.ASSETS.fetch(new URL('/app/version.json', c.url));
@@ -54,6 +61,7 @@ const ROUTES = [
   }],
   ['POST', '/hooks/event', 'n8n', P.shopEvent],
   ['GET', '/admin/shops', 'user', S.adminShops],
+  ['POST', '/admin/shops', 'user', S.addShop],
   ['POST', '/admin/codes', 'user', S.adminCode],
   ['POST', '/admin/shops/:id/app-only', 'user', (c, b, id) => S.adminAppOnly(c, id, b)],
   ['DELETE', '/admin/users/:id', 'user', (c, b, id) => S.adminRemove(c, id)]
@@ -85,10 +93,11 @@ async function handle(c) {
   if (route.who === 'device') device = await P.readDevice(c);
   if (route.who === 'n8n' && !(c.env.HOOK_KEY?.length >= 20 && await same(c.env.HOOK_KEY, c.req.headers.get('x-sika-hook')))) fail(401, 'unauthorized', 'Wrong key.');
   const out = await route.run(c, body, c.url.pathname.match(route.re)[1], device);
-  return Response.json(out);
+  return out instanceof Response ? out : Response.json(out);
 }
 
 export default {
+  scheduled: (event, env, ctx) => ctx.waitUntil(D.findSilent(env)),
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);

@@ -1,7 +1,7 @@
 'use strict';
 /* Keeps the empty screens on the device so Sika Watch opens at once, and shows alerts. It never keeps an answer from /api/.
    BUILD is written by backend/scripts/stamp.mjs on every deploy: when a file changes, browsers notice and update themselves. */
-const BUILD = 'bb669e96fed8';
+const BUILD = '475ddc37c9e3';
 const SHELL = ['/', '/app.css', '/app.js', '/config.js', '/vendor/qrcode.js', '/fonts/outfit.woff2', '/fonts/dmsans.woff2', '/icons/app-icon.svg', '/icons/icon-192.png', '/manifest.webmanifest'];
 const NAME = 'sika-' + BUILD;
 self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' }))))));

@@ -40,7 +40,7 @@ export const me = async c => describe(c.session.user, c.session);
 export async function logout(c, body) {
   // idle: the page signed itself out because nobody touched it. Its alerts carry on
   if (body.idle !== true) await c.env.DB.prepare('DELETE FROM push_subs WHERE session_id = ?').bind(c.session.id).run();
-  await c.env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(c.session.id).run();
+  await c.env.DB.batch([c.env.DB.prepare('DELETE FROM phones WHERE session_id = ?').bind(c.session.id), c.env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(c.session.id)]);
   c.cookie = cookie('', 0);
   return { ok: true };
 }
@@ -55,6 +55,7 @@ export async function endSession(c, id) {
     c.env.DB.prepare(`DELETE FROM sessions WHERE user_id = ? AND id ${others ? '<>' : '='} ?`).bind(c.session.user_id, key),
     c.env.DB.prepare(`DELETE FROM push_subs WHERE user_id = ? AND session_id ${others ? '<>' : '='} ?`).bind(c.session.user_id, key)
   ]);
+  if (!others) await c.env.DB.prepare('DELETE FROM phones WHERE user_id = ? AND session_id = ?').bind(c.session.user_id, key).run();
   await audit(c, 'device_removed', c.session.user);
   return { ok: true };
 }

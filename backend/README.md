@@ -22,7 +22,7 @@ You need a Cloudflare account (the one that runs the subscription service) and N
 
 1. `npm install`, then `npx wrangler login`.
 2. `npx wrangler d1 create sika-watch`. Paste the `database_id` into `wrangler.jsonc`.
-3. `npm run migrate`
+3. `npm run migrate` (also before each deploy that comes with a new file in `migrations/`)
 4. `node scripts/keys.mjs` prints five new secrets. Save each with `npx wrangler secret put NAME`. Keep `MASTER_KEY` somewhere safe: without it nobody can sign in.
 5. `npm run deploy`. It prints the address of the web app. Then add the variable `N8N_URL`, the address of n8n, in the Cloudflare dashboard under the Worker's **Settings** > **Variables and Secrets**. Later deploys keep it.
 6. n8n: import the newest shared workflow and make two **Header Auth** credentials.
@@ -31,7 +31,7 @@ You need a Cloudflare account (the one that runs the subscription service) and N
    - In **Load shops** set `APP_URL` to the address from step 5. Add a column `App only` to the Shops sheet.
 7. Subscriptions manager app: add a product with the id `sika-watch`, its monthly price and 0 free days, and how to pay. Until it exists, every shop is treated as open.
 8. Open the web app's address with `#setup` at the end and use `SETUP_KEY` to make the admin account. This works once.
-9. As the admin, press **Make a setup code** for a shop and give the code to its owner.
+9. As the admin, press **Add shop**, and give the code you get to its owner. Mark the shop as paid in the Subscriptions manager app.
 
 ## Change things
 

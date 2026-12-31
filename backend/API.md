@@ -46,13 +46,20 @@ PIN = needs a PIN entered in the last 5 minutes. Owner only, except `/cash`.
 
 | Route | Get |
 |---|---|
-| `GET /summary?day=` PIN for past days | `day, count, money_in, momo_in, cash_in, money_out, fees, cash_withdrawn, net, plan_net, vs_plan, balance (or null), lines:[{category,type:"income"/"expense",planned,actual,variance}], cash:{logged,counted (or null),missing,extra}, checks_waiting, summary, hours[24]:{in,out}, recent[6]` |
+| `GET /summary?day=` PIN for past days | `day, count, money_in, momo_in, cash_in, money_out, fees, cash_withdrawn, net, plan_net, vs_plan, balance (or null), lines:[{category,type:"income"/"expense",planned,actual,variance}], cash:{logged,counted (or null),missing,extra}, checks_waiting, summary, hours[24]:{in,out}, recent[6], phones:[{name, problem:"permission"/"silent", since}]`. `phones` has only phones that stopped reading MoMo texts |
 | `GET /report?day=` PIN | the same without `hours` and `recent`; `summary` is the day in words |
 | `GET /transactions?day=&cursor=` PIN for past days | `day, total, items:[{id,date,time,direction:"in"/"out",kind,amount,fee,party,reference,category}], cursor (or null)`, newest first, 50 a page |
+| `POST /transactions/category` `{id, category}` PIN | `item`, as in `/transactions`. Money in goes only to an income category, money out only to the others. Cash sales and payments without an id can't be moved |
+| `GET /budget` | `lines:[{category, type:"income"/"expense"/"transfer", planned, fixed}]`. `planned` is GHS a day. `fixed` ones can't be deleted |
+| `POST /budget` `{action:"save", category, type, planned}` PIN | as `GET /budget`. Adds the category (`income` or `expense`), or changes only the amount of one that exists |
+| `POST /budget` `{action:"delete", category}` PIN | as `GET /budget`. Its payments then count under Other or Other income; the rows in the Sheet keep the old name |
 | `GET /cash?day=` PIN for past days | `day, logged, counted (or null), owner, people:[{name,logged}], checks:[{who,logged,counted,diff,after}], missing, extra, notes[], sales:[{id,time,item,amount,person}]`. Staff get `day, logged, sales` with only their own sales of today |
 | `POST /cash` `{type:"sale", request_id, item, amount}` or `items:[{item,amount}]` | as `GET /cash` |
 | `POST /cash` `{type:"count", request_id, amount, person?, day?}` owner | as `GET /cash` |
-| `GET /payment-checks` | `on, items:[{id,at,time,customer,amount,sender,txn_id,status:"waiting"/"owner_check",note}]` |
+| `POST /cash` `{type:"fix", request_id, id, day, item, amount}` owner, PIN | as `GET /cash`. Only cash sales. The Sheet row keeps a note of what it was |
+| `POST /cash` `{type:"remove", request_id, id, day}` owner, PIN | as `GET /cash`. The row stays in the Sheet with amount 0 |
+| `GET /records?month=2026-12&format=pdf` (or `xlsx`) owner, PIN | the file itself, with its name in `content-disposition`. A month without anything: 404 `not_found` |
+| `GET /payment-checks` (phone apps 1.2 and older) | `on, items:[{id,at,time,customer,amount,sender,txn_id,status:"waiting"/"owner_check",note}]` |
 | `POST /payment-checks/:id/confirm` or `/reject` PIN | `message, item:{id,status}`. The customer is told |
 | `POST /ask` `{text}` PIN | `text`. Can take up to 90 seconds when Claude answers |
 
@@ -74,12 +81,13 @@ PIN = needs a PIN entered in the last 5 minutes. Owner only, except `/cash`.
 | Route | |
 |---|---|
 | `POST /devices` `{name, sms}` signed in on a phone. `sms:true` is owner only and needs the PIN | `device_token, sms`. A new call replaces the old token |
-| `GET /alerts?after=` device token | `alerts:[{id,kind,title,body,at}], cursor`. Kinds: `money_in, money_out, payment_check, cash_missing, report_ready, new_login`. No figures. Without `after`: the last 20 |
+| `POST /devices/status` `{sms, permission, exempt, waiting, version_code}` device token | `ok`. Every 15 minutes and at once on a change. The owner and the admin are told once when `permission` is false, or after 3 hours of silence (26 if `exempt` is false), between 9:00 and 21:00. Signing out or `sms:false` ends the watch |
+| `GET /alerts?after=` device token | `alerts:[{id,kind,title,body,at}], cursor`. Kinds: `money_in, money_out, payment_check, cash_missing, report_ready, new_login, over_budget, sms_stopped, shop_sms_stopped` (the last one is for the admin). No figures. Without `after`: the last 20 |
 | `POST /sms` `{messages:[{id,from,text,received_at}]}` device token, 1 to 20 | `accepted:[id]`. Repeats are accepted and ignored. Works while unpaid, so the records have no gap |
 
 The device token opens nothing else and dies when its session ends.
 
 ## Admin and n8n
 
-`POST /setup {setup_key, phone, name}` makes the first admin code. `GET /admin/shops`; `POST /admin/codes {shop_id, phone, name}` PIN; `POST /admin/shops/:id/app-only {on}` PIN; `DELETE /admin/users/:id` PIN. An admin can't open any shop's figures.
+`POST /setup {setup_key, phone, name}` makes the first admin code. `GET /admin/shops` (each shop also has `phones`, as in `/summary`); `POST /admin/shops {name, owner_name, phone}` PIN makes the shop's Google Sheet, adds it to the Shops sheet and gives `shop, existed, code, phone, name, expires_at` (sending it again never adds a second shop); `POST /admin/codes {shop_id, phone, name}` PIN; `POST /admin/shops/:id/app-only {on}` PIN; `DELETE /admin/users/:id` PIN. An admin can't open any shop's figures.
 `POST /hooks/event {shop_id, kind}` with the header `x-sika-hook` is how n8n says that something happened.

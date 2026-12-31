@@ -6,10 +6,11 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { getPlatformProxy } from 'wrangler';
 import worker from '../src/index.js';
+import { findSilent } from '../src/phones.js';
 import { totp } from '../src/crypto.js';
 
 const dir = f => fileURLToPath(new URL(f, import.meta.url)), ORIGIN = 'https://app.test';
-const calls = []; let mf, db, env, n8n, down = false, ipN = 1;
+const calls = [], made = new Set(); let mf, db, env, n8n, down = false, ipN = 1;
 const SECRETS = { MASTER_KEY: 'm'.repeat(40), N8N_KEY: 'n8n-key-0123456789', HOOK_KEY: 'hook-key-0123456789-x', SETUP_KEY: 'setup-key-0123456789-x', PUSH_CONTACT: 'https://x.test', ALLOWED_ORIGINS: '' };
 
 // The same answers as the live subscription service
@@ -31,13 +32,15 @@ before(async () => {
   n8n = http.createServer((q, r) => { let b = ''; q.on('data', d => b += d).on('end', () => {
     const a = JSON.parse(b); calls.push({ ...a, key: q.headers['x-sika-key'] }); r.setHeader('content-type', 'application/json');
     if (down) { r.statusCode = 500; return r.end('{"message":"secret inner error"}'); }
+    if (a.action === 'new_shop') { const id = a.params.name.toLowerCase().replace(/ /g, '-'), existed = made.has(id); made.add(id); return r.end(JSON.stringify({ ok: true, data: { shop: { id, name: a.params.name }, existed } })); }
+    if (a.action === 'month') return r.end(JSON.stringify({ ok: true, data: { month: a.params.month, not_spending: [], items: a.params.month === '2026-01' ? [] : [{ id: 'T1', date: '2026-12-01', time: '10:00', direction: 'in', kind: 'MoMo', amount: 50, fee: 0, party: '=1+1 (A) & B', reference: '', category: 'Sales' }] } }));
     r.end(JSON.stringify(a.action === 'shops' ? { ok: true, data: { shops: [{ id: 'ama', name: 'Ama Shop' }, { id: 'kofi', name: 'Kofi Shop' }] } } : { ok: true, data: { action: a.action, shop: a.shop_id } }));
   }); });
   await new Promise(ok => n8n.listen(0, '127.0.0.1', ok));
   mf = await getPlatformProxy({ configPath: dir('../wrangler.jsonc'), persist: false, envFiles: [] });
   db = mf.env.DB;
   env = { DB: db, ...SECRETS, N8N_URL: `http://127.0.0.1:${n8n.address().port}`, ASSETS: { fetch: async () => new Response('no', { status: 404 }) }, SUBS: { fetch: subs } };
-  const sql = readFileSync(dir('../migrations/0001_init.sql'), 'utf8').replace(/--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
+  const sql = ['0001_init', '0002_phones'].map(f => readFileSync(dir(`../migrations/${f}.sql`), 'utf8')).join('\n').replace(/--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
   await db.batch(sql.map(s => db.prepare(s)));
 });
 after(async () => { await mf.dispose(); n8n.close(); });
@@ -193,6 +196,21 @@ test('staff can only log cash, and only in their own shop', async () => {
   assert.equal((await api('GET', '/me', { token: esi.token })).status, 401, 'removed staff are out at once');
 });
 
+test('budget: owner only, PIN to change it, clean names and amounts', async () => {
+  const fresh = (await signIn(ama)).json.session.token, post = (body, token = ama.token) => api('POST', '/budget', { token, body });
+  assert.equal((await api('GET', '/budget', { token: fresh })).json.action, 'budget');
+  assert.equal((await post({ action: 'save', category: 'Rent', planned: 5 }, fresh)).code, 'pin_required');
+  assert.equal((await api('POST', '/transactions/category', { token: fresh, body: { id: '1', category: 'Rent' } })).code, 'pin_required');
+  await pin(ama.token);
+  for (const b of [{ action: 'x', category: 'Rent' }, { action: 'save', category: '', planned: 1 }, { action: 'save', category: 'x'.repeat(41), planned: 1 }, { action: 'save', category: 'Rent', planned: -1 }, { action: 'save', category: 'Rent', planned: '5' }, { action: 'save', category: 'Rent' }, { action: 'save', category: 'Rent', planned: 1, type: 'x' }]) assert.equal((await post(b)).code, 'validation', JSON.stringify(b));
+  assert.equal((await post({ action: 'save', category: ' Stock & supplies ', type: 'expense', planned: 12.5, shop_id: 'kofi' })).status, 200);
+  assert.deepEqual([calls.at(-1).shop_id, calls.at(-1).action, calls.at(-1).params], ['ama', 'budget_save', { category: 'Stock & supplies', type: 'expense', planned: 12.5 }]);
+  await post({ action: 'delete', category: 'Rent' }); assert.deepEqual([calls.at(-1).action, calls.at(-1).params], ['budget_delete', { category: 'Rent' }]);
+  assert.equal((await api('POST', '/transactions/category', { token: ama.token, body: { id: '' , category: 'Rent' } })).code, 'validation');
+  await api('POST', '/transactions/category', { token: ama.token, body: { id: 'APP 1/2', category: 'Rent' } }); assert.deepEqual([calls.at(-1).action, calls.at(-1).params], ['tx_category', { id: 'APP 1/2', category: 'Rent' }]);
+  assert.equal((await api('POST', '/hooks/event', { body: { shop_id: 'ama', kind: 'payment_check' }, headers: { 'x-sika-hook': SECRETS.HOOK_KEY } })).json.owners, 0);
+});
+
 test('devices: a background token reads alerts and sends SMS, nothing else', async () => {
   await pin(kofi.token);
   const d = (await api('POST', '/devices', { token: kofi.token, body: { name: 'Shop phone', sms: true } })).json.device_token;
@@ -207,6 +225,40 @@ test('devices: a background token reads alerts and sends SMS, nothing else', asy
   const al = (await api('GET', '/alerts?after=0', { token: d })).json; assert.equal(al.alerts.at(-1).kind, 'money_in'); assert.ok(!/\d/.test(al.alerts.at(-1).body)); assert.ok(al.alerts.some(a => a.kind === 'new_login'));
   assert.equal((await api('POST', '/hooks/event', { body: { shop_id: 'kofi', kind: 'money_in' }, headers: { 'x-sika-hook': 'guess' } })).status, 401);
   await api('POST', '/auth/logout', { token: kofi.token }); assert.equal((await api('GET', '/alerts', { token: d })).status, 401, 'dies with its session');
+});
+
+test('cash fixes and records: the owner only, with the PIN', async () => {
+  const fresh = (await signIn(ama)).json.session.token, cash = (body, token = ama.token) => api('POST', '/cash', { token, body }), file = (q, token = ama.token) => send(ORIGIN + '/api/v1/records?' + q, { headers: { authorization: 'Bearer ' + token } });
+  const fix = { type: 'fix', request_id: 'fix-12345', id: 'APP-1', day: '2026-12-30', item: 'shirt', amount: 80 };
+  assert.equal((await cash(fix, fresh)).code, 'pin_required');
+  await pin(ama.token); assert.equal((await cash(fix)).status, 200); assert.deepEqual([calls.at(-1).action, calls.at(-1).params], ['cash_fix', { id: 'APP-1', day: '2026-12-30', item: 'shirt', amount: 80 }]);
+  for (const b of [{ amount: 0 }, { amount: -1 }, { id: '' }, { item: ' ' }, { day: '30/12' }]) assert.equal((await cash({ ...fix, ...b })).code, 'validation', JSON.stringify(b));
+  await cash({ type: 'remove', request_id: 'fix-12346', id: 'APP-1', day: '2026-12-30' }); assert.deepEqual([calls.at(-1).action, calls.at(-1).params], ['cash_remove', { id: 'APP-1', day: '2026-12-30' }]);
+  const code = async r => (await r.json()).error.code; assert.equal(await code(await file('month=2026-12&format=pdf', fresh)), 'pin_required');
+  for (const q of ['month=2026-13&format=pdf', 'month=2026-12&format=doc', 'format=pdf', 'month=2099-01&format=pdf']) assert.equal(await code(await file(q)), 'validation', q);
+  assert.equal(await code(await file('month=2026-01&format=pdf')), 'not_found');
+  for (const [f, type, head] of [['pdf', 'application/pdf', '%PDF-1.4'], ['xlsx', 'spreadsheetml', 'PK\x03\x04']]) {
+    const r = await file('month=2026-12&format=' + f); assert.equal(r.status, 200); assert.ok(r.headers.get('content-type').includes(type)); assert.ok(r.headers.get('content-disposition').includes(`filename="sika-watch-ama-shop-2026-12.${f}"`)); assert.equal(r.headers.get('cache-control'), 'no-store');
+    assert.ok(Buffer.from(await r.arrayBuffer()).toString('latin1').startsWith(head));
+  }
+  const ev = (await db.prepare('SELECT event FROM audit').all()).results.map(e => e.event); for (const e of ['sale_corrected', 'sale_removed', 'records_downloaded', 'payment_moved']) assert.ok(ev.includes(e), e);
+});
+
+test('a phone that stops reading texts is reported once, a quiet or signed-out one never', async () => {
+  const u = (await signIn(ama)).json.session.token; await pin(u); await pin(ama.token);
+  const d = (await api('POST', '/devices', { token: u, body: { name: 'Till phone', sms: true } })).json.device_token, say = b => api('POST', '/devices/status', { token: d, body: { sms: true, permission: true, exempt: true, waiting: 0, version_code: 5, ...b } });
+  const told = async kind => { await Promise.all(waiting); return (await db.prepare('SELECT COUNT(*) AS n FROM alerts WHERE kind = ?').bind(kind).first()).n; }, shown = async () => (await api('GET', '/summary', { token: ama.token })).json.phones.map(p => p.problem);
+  const noon = new Date('2026-12-31T12:00:00Z'), ago = h => db.prepare('UPDATE phones SET seen_at = ?').bind(Date.now() - h * 36e5).run();
+  assert.equal((await api('POST', '/devices/status', { token: u, body: {} })).status, 401); assert.equal((await say({ permission: 'yes' })).code, 'validation');
+  assert.deepEqual((await say()).json, { ok: true }); assert.deepEqual(await shown(), []); assert.equal(await told('sms_stopped'), 0);
+  await say({ permission: false }); await say({ permission: false }); assert.equal(await told('sms_stopped'), 1); assert.equal(await told('shop_sms_stopped'), 1); assert.deepEqual(await shown(), ['permission']);
+  await pin(admin.token); assert.equal((await api('GET', '/admin/shops', { token: admin.token })).json.shops.find(s => s.id === 'ama').phones[0].name, 'Till phone');
+  await say(); assert.deepEqual(await shown(), []); await ago(2); await findSilent(env, noon); assert.equal(await told('sms_stopped'), 1);
+  await ago(4); await findSilent(env, new Date('2026-12-31T23:00:00Z')); assert.equal(await told('sms_stopped'), 1, 'not at night');
+  await findSilent(env, noon); await findSilent(env, noon); assert.equal(await told('sms_stopped'), 2); assert.deepEqual(await shown(), ['silent']);
+  await say({ exempt: false }); await ago(20); await findSilent(env, noon); assert.equal(await told('sms_stopped'), 2, 'Android may delay it for a day'); await ago(27); await findSilent(env, noon); assert.equal(await told('sms_stopped'), 3);
+  await say(); await api('POST', '/auth/logout', { token: u }); await ago(50); await findSilent(env, noon); assert.equal(await told('sms_stopped'), 3, 'signed out on purpose');
+  assert.equal((await api('POST', '/hooks/event', { body: { shop_id: 'ama', kind: 'sms_stopped' }, headers: { 'x-sika-hook': SECRETS.HOOK_KEY } })).code, 'validation');
 });
 
 test('push only goes to real push services', async () => {
@@ -254,6 +306,22 @@ test('subscription: shops appear in the manager, unpaid closes the figures, a fa
   for (const k in tokens) delete tokens[k]; assert.equal((await fresh()).json.active, true, 'signs in again by itself');
   p.key = 'someone else'; for (const k in tokens) delete tokens[k]; assert.equal((await fresh()).json.active, false, 'an account made outside does not give free use');
   delete people['233241234567']; paidByDefault = null; assert.equal((await fresh()).json.active, false); people['233241234567'].until = '2099-01-01'; await fresh();
+});
+
+test('the admin adds a shop, and pressing again never opens it to someone else', async () => {
+  const add = (body, token = admin.token) => api('POST', '/admin/shops', { token, body: { name: 'Efua Fabrics', owner_name: 'Efua', phone: '0277000001', ...body } }), n = () => calls.filter(x => x.action === 'new_shop').length;
+  const locked = (await signIn({ ...admin, phone: '+233200000001' })).json.session.token; assert.equal((await add({}, locked)).code, 'pin_required');
+  await pin(admin.token); await pin(ama.token);
+  assert.equal((await add({}, ama.token)).code, 'forbidden');
+  for (const b of [{ name: ' ' }, { owner_name: '' }, { phone: '12' }]) assert.equal((await add(b)).code, 'validation');
+  assert.equal((await add({ phone: '0241234567' })).status, 409, 'a number that is taken is refused before anything is made'); assert.equal(n(), 0);
+  const a = await add({}); assert.equal(a.status, 200, JSON.stringify(a.json)); assert.equal(a.json.existed, false); assert.ok(a.json.code); assert.equal(a.json.sms_token, undefined);
+  const p = calls.at(-1); assert.equal(p.role, 'admin'); assert.match(p.params.sms_token, /^[A-Za-z0-9]{28,32}$/); assert.match(p.params.join_code, /^[A-Z0-9]{12}$/);
+  const again = await add({}); assert.equal(again.json.existed, true); assert.notEqual(again.json.code, a.json.code);
+  assert.equal((await add({ phone: '0277000002' })).status, 409, 'the code went to someone else');
+  const efua = await activate(again.json.code, '0277000001'); assert.equal(efua.json.session.shop.id, 'efua-fabrics');
+  assert.equal((await add({ phone: '0277000003' })).status, 409, 'it has an owner');
+  down = true; const d = await add({ name: 'Yaw Phones', phone: '0277000004' }); down = false; assert.equal(d.code, 'upstream'); assert.match(d.json.error.message, /not be added twice/);
 });
 
 test('nothing readable in the database, and no inner errors in answers', async () => {

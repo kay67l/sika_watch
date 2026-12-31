@@ -2,6 +2,6 @@
 window.SIKA = {
   builtBy: 'AdwenWorks',
   creditText: 'Built by',
-  version: '1.0',
+  version: '1.3',
   whatsNew: []          // web-only news: { version_code: 2, title: 'Stock agent', body: 'What it does.' }. News for everyone goes in app/version.json
 };
