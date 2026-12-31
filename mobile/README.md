@@ -40,7 +40,8 @@ Kept messages wait, encrypted, until the backend confirms it has them. Turn the 
 
 1. In `app/config.js` raise `versionCode` by 1 and set `version`.
 2. Build, run the tests, and put the APK where the backend serves it.
-3. Update the backend's version file: `version_code`, `version_name`, `apk_url`, `sha256` (printed by the build), `notes`, and `whats_new`.
+3. Give the APK to the owner to test. **Do nothing more until they say to release it.**
+4. Update the backend's version file: `version_code`, `version_name`, `apk_url`, `sha256` (printed by the build), `notes`, and `whats_new`.
 
 Phones look every 6 hours, download by themselves and install while the app is closed. Android 12 and later may ask once for permission to
 install updates. Older phones ask each time.

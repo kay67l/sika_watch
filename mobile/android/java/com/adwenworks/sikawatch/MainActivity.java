@@ -71,7 +71,7 @@ public final class MainActivity extends Activity {
     private void insets() { if (loaded) js("window.__insets&&__insets(" + top + "," + bottom + ")"); }
     private void back() { web.evaluateJavascript("window.__back?__back():false", r -> { if (!"true".equals(r)) moveTaskToBack(true); }); }
     @SuppressWarnings("deprecation") @Override public void onBackPressed() { back(); }
-    @Override protected void onStart() { super.onStart(); visible = true; js("window.__resume&&__resume()"); }
+    @Override protected void onStart() { super.onStart(); visible = true; SyncJob.soon(this); js("window.__resume&&__resume()"); }
     @Override protected void onStop() { visible = false; js("window.__pause&&__pause()"); super.onStop(); }
     @Override protected void onDestroy() { if (now == this) now = null; work.shutdown(); WebView w = web; web = null; w.destroy(); super.onDestroy(); }
 
@@ -110,16 +110,21 @@ public final class MainActivity extends Activity {
         private JSONObject keep(String path, int status, JSONObject o) throws JSONException {
             if (status < 200 || status > 299) return o;
             JSONObject s = o.optJSONObject("session");
-            if (s != null && s.has("token")) { vault.put("token", s.getString("token")); vault.put("device", null); s.remove("token"); }
-            if (path.equals("/devices") && o.has("device_token")) { vault.put("device", o.getString("device_token")); o.remove("device_token"); SyncJob.soon(MainActivity.this); }
+            if (s != null && s.has("token")) { vault.put("token", s.getString("token")); vault.put("device", null); s.remove("token");
+                JSONObject u = s.optJSONObject("user"); String who = u == null || !"owner".equals(u.optString("role")) ? "" : u.optString("phone");
+                if (who.isEmpty() || !who.equals(prefs.getString("owner", ""))) forget();   // texts kept from before belong to someone else
+                prefs.edit().putString("owner", who).putBoolean("smsLinked", false).apply(); }
+            if (path.equals("/devices") && o.has("device_token")) { vault.put("device", o.getString("device_token")); o.remove("device_token"); prefs.edit().putBoolean("smsLinked", o.optBoolean("sms")).apply(); SyncJob.soon(MainActivity.this); }
             return o;
         }
+        private void forget() { SmsQueue.clear(MainActivity.this); prefs.edit().putBoolean("sms", false).remove("sentAt").apply(); SyncJob.tell(MainActivity.this); }
         @JavascriptInterface public String info() {
             JSONObject o = new JSONObject();
             try {
                 boolean can = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
                 o.put("signedIn", vault.get("token") != null).put("linked", vault.get("device") != null).put("sms", can && prefs.getBoolean("sms", false)).put("notif", prefs.getBoolean("notif", false)).put("auto", prefs.getBoolean("auto", true));
                 o.put("device", (Build.MANUFACTURER + " " + Build.MODEL).replaceAll("[^A-Za-z0-9 ._()+-]", "").trim());
+                o.put("smsLinked", prefs.getBoolean("smsLinked", true)).put("waiting", prefs.getInt("waiting", 0)).put("sendStatus", prefs.getInt("sendStatus", 200)).put("sentAt", prefs.getLong("sentAt", 0)).put("online", SyncJob.online(MainActivity.this));
                 JSONObject u = new JSONObject(); boolean ready = Updater.ready(MainActivity.this);
                 u.put("state", ready && !"installing".equals(Updater.state) ? "ready" : Updater.state).put("name", prefs.getString("readyName", "")).put("notes", prefs.getString("readyNotes", "")); o.put("update", u);
                 try { o.put("news", new JSONArray(prefs.getString("news", "[]"))); } catch (JSONException e) { o.put("news", new JSONArray()); }
@@ -130,7 +135,11 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void decide(String id, boolean payment) { SmsQueue.decide(MainActivity.this, id, payment); if (payment) SyncJob.soon(MainActivity.this); }
         @JavascriptInterface public String get(String k) { return prefs.getString("page." + k, ""); }
         @JavascriptInterface public void set(String k, String v) { prefs.edit().putString("page." + k, v).apply(); }
-        @JavascriptInterface public void signedOut() { vault.put("token", null); vault.put("device", null); SmsQueue.clear(MainActivity.this); prefs.edit().remove("after").putBoolean("sms", false).putBoolean("notif", false).apply(); }
+        @JavascriptInterface public void signedOut(boolean keep) {   // keep: the session ended by itself, so texts go on being saved for when the same owner signs in again
+            vault.put("token", null); vault.put("device", null); prefs.edit().remove("after").putBoolean("smsLinked", false).apply();
+            if (!keep) { forget(); prefs.edit().remove("owner").putBoolean("notif", false).apply(); }
+        }
+        @JavascriptInterface public void sendNow() { SyncJob.soon(MainActivity.this); }
         @JavascriptInterface public void setSms(boolean on) { runOnUiThread(() -> { if (on && checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED) requestPermissions(new String[] { Manifest.permission.RECEIVE_SMS }, 1); else { prefs.edit().putBoolean("sms", on).apply(); poke(); } }); }
         @JavascriptInterface public void setNotif(boolean on) { runOnUiThread(() -> { if (on && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 2); else { prefs.edit().putBoolean("notif", on).apply(); poke(); } }); }
         @JavascriptInterface public void setAuto(boolean on) { prefs.edit().putBoolean("auto", on).apply(); }

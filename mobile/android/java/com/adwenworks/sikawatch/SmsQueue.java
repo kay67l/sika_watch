@@ -22,26 +22,32 @@ final class SmsQueue {
 
     private static JSONArray load(Vault v, String box) { try { String s = v.get(box); return s == null ? new JSONArray() : new JSONArray(s); } catch (JSONException e) { return new JSONArray(); } }
 
-    static synchronized void add(Context c, String box, String from, String text, long at) {
+    /** Saves the box, and the number waiting, which the screens show. */
+    private static boolean save(Context c, Vault v, String box, JSONArray q) {
+        boolean ok = v.put(box, q.length() == 0 ? null : q.toString()); if (ok && box.equals(READY)) Prefs.of(c).edit().putInt("waiting", q.length()).apply(); return ok;
+    }
+
+    /** False if the phone could not store it. */
+    static synchronized boolean add(Context c, String box, String from, String text, long at) {
         try {
             StringBuilder id = new StringBuilder("sms-");
             for (byte b : MessageDigest.getInstance("SHA-256").digest((from + "|" + at + "|" + text).getBytes(StandardCharsets.UTF_8))) id.append(String.format("%02x", b));
             Vault v = new Vault(c); JSONArray q = load(v, box);
-            for (int i = 0; i < q.length(); i++) if (q.getJSONObject(i).getString("id").contentEquals(id)) return;
+            for (int i = 0; i < q.length(); i++) if (q.getJSONObject(i).getString("id").contentEquals(id)) return true;
             SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US); f.setTimeZone(TimeZone.getTimeZone("UTC"));
             q.put(new JSONObject().put("id", id.toString()).put("from", from).put("text", text).put("received_at", f.format(new Date(at))));
             while (q.length() > (box.equals(ODD) ? MAX_ODD : MAX)) q.remove(0);
-            v.put(box, q.toString());
-        } catch (Exception e) { /* nothing safe to do: the message is still in the phone's own inbox */ }
+            return save(c, v, box, q);
+        } catch (Exception e) { return false; }
     }
 
     private static synchronized void drop(Context c, String box, Set<String> ids) throws JSONException {
         Vault v = new Vault(c); JSONArray q = load(v, box), left = new JSONArray();
         for (int i = 0; i < q.length(); i++) if (!ids.contains(q.getJSONObject(i).getString("id"))) left.put(q.get(i));
-        v.put(box, left.length() == 0 ? null : left.toString());
+        save(c, v, box, left);
     }
 
-    static synchronized void clear(Context c) { Vault v = new Vault(c); v.put(READY, null); v.put(ODD, null); }
+    static synchronized void clear(Context c) { Vault v = new Vault(c); save(c, v, READY, new JSONArray()); save(c, v, ODD, new JSONArray()); }
 
     static synchronized JSONArray odd(Context c) { return load(new Vault(c), ODD); }
     /** The owner's answer about an odd one: a payment is moved to the messages to send, anything else is forgotten. */
@@ -49,14 +55,19 @@ final class SmsQueue {
         try {
             Vault v = new Vault(c); JSONArray odd = load(v, ODD), q = load(v, READY);
             for (int i = 0; i < odd.length(); i++) if (odd.getJSONObject(i).getString("id").equals(id)) {
-                if (payment && !v.put(READY, q.put(odd.get(i)).toString())) return;
+                if (payment && !save(c, v, READY, q.put(odd.get(i)))) return;
                 drop(c, ODD, java.util.Collections.singleton(id)); return;
             }
         } catch (JSONException e) { /* leave it where it is */ }
     }
 
-    /** Returns the HTTP status that stopped it, or 200 when the queue is empty. */
+    /** Returns the HTTP status that stopped it (0: no internet), or 200 when the queue is empty. */
     static int send(Context c, String token) {
+        boolean some = Prefs.of(c).getInt("waiting", 0) > 0; int s = push(c, token);
+        android.content.SharedPreferences.Editor e = Prefs.of(c).edit().putInt("sendStatus", s); if (s == 200 && some) e.putLong("sentAt", System.currentTimeMillis()); if (s == 403) e.putBoolean("smsLinked", false); e.apply();
+        return s;
+    }
+    private static int push(Context c, String token) {
         int size = BATCH;
         try {
             while (true) {

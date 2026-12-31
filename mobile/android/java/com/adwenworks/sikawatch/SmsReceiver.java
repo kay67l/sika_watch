@@ -15,8 +15,9 @@ public final class SmsReceiver extends BroadcastReceiver {
         String from = parts[0].getOriginatingAddress(); StringBuilder text = new StringBuilder();
         for (SmsMessage m : parts) if (m != null && m.getMessageBody() != null) text.append(m.getMessageBody());
         MomoFilter.Kind kind = MomoFilter.sort(from, text.toString()); if (kind == MomoFilter.Kind.DROP) return;
-        boolean odd = kind == MomoFilter.Kind.ODD; SmsQueue.add(c, odd ? SmsQueue.ODD : SmsQueue.READY, from, text.toString(), parts[0].getTimestampMillis());
-        if (odd) { Notes.show(c, 4, "A MoMo text needs a look", "Sika Watch did not know its wording. Open the app to say if it is a payment."); MainActivity.poke(); }
-        else SyncJob.soon(c);
+        boolean odd = kind == MomoFilter.Kind.ODD, saved = SmsQueue.add(c, odd ? SmsQueue.ODD : SmsQueue.READY, from, text.toString(), parts[0].getTimestampMillis());
+        if (!saved) Notes.show(c, 6, "A MoMo text was not saved", "Sika Watch could not store it. Check your messages and add the payment by hand.");
+        else if (odd) { Notes.show(c, 4, "A MoMo text needs a look", "Sika Watch did not know its wording. Open the app to say if it is a payment."); MainActivity.poke(); }
+        else { if (new Vault(c).get("device") == null) Notes.show(c, 3, SyncJob.OUT, SyncJob.OUT_TEXT); SyncJob.soon(c); SyncJob.tell(c); }
     }
 }
