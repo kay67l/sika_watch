@@ -8,9 +8,10 @@ import { getPlatformProxy } from 'wrangler';
 import worker from '../src/index.js';
 import { findSilent } from '../src/phones.js';
 import { totp } from '../src/crypto.js';
+import { netOf } from '../src/util.js';
 
 const dir = f => fileURLToPath(new URL(f, import.meta.url)), ORIGIN = 'https://app.test';
-const calls = [], made = new Set(); let mf, db, env, n8n, down = false, ipN = 1;
+const calls = [], made = new Set(); let mf, db, env, n8n, down = false, refuse = null, slow = null, ipN = 1;
 const SECRETS = { MASTER_KEY: 'm'.repeat(40), N8N_KEY: 'n8n-key-0123456789', HOOK_KEY: 'hook-key-0123456789-x', SETUP_KEY: 'setup-key-0123456789-x', PUSH_CONTACT: 'https://x.test', ALLOWED_ORIGINS: '' };
 
 // The same answers as the live subscription service
@@ -32,6 +33,8 @@ before(async () => {
   n8n = http.createServer((q, r) => { let b = ''; q.on('data', d => b += d).on('end', () => {
     const a = JSON.parse(b); calls.push({ ...a, key: q.headers['x-sika-key'] }); r.setHeader('content-type', 'application/json');
     if (down) { r.statusCode = 500; return r.end('{"message":"secret inner error"}'); }
+    if (refuse) return r.end(JSON.stringify({ ok: false, error: refuse }));
+    if (slow) return slow.then(() => r.end('{"ok":true,"data":{}}'));
     if (a.action === 'new_shop') { const id = a.params.name.toLowerCase().replace(/ /g, '-'), existed = made.has(id); made.add(id); return r.end(JSON.stringify({ ok: true, data: { shop: { id, name: a.params.name }, existed } })); }
     if (a.action === 'month') return r.end(JSON.stringify({ ok: true, data: { month: a.params.month, not_spending: [], items: a.params.month === '2026-01' ? [] : [{ id: 'T1', date: '2026-12-01', time: '10:00', direction: 'in', kind: 'MoMo', amount: 50, fee: 0, party: '=1+1 (A) & B', reference: '', category: 'Sales' }] } }));
     r.end(JSON.stringify(a.action === 'shops' ? { ok: true, data: { shops: [{ id: 'ama', name: 'Ama Shop' }, { id: 'kofi', name: 'Kofi Shop' }] } } : { ok: true, data: { action: a.action, shop: a.shop_id } }));
@@ -322,6 +325,60 @@ test('the admin adds a shop, and pressing again never opens it to someone else',
   const efua = await activate(again.json.code, '0277000001'); assert.equal(efua.json.session.shop.id, 'efua-fabrics');
   assert.equal((await add({ phone: '0277000003' })).status, 409, 'it has an owner');
   down = true; const d = await add({ name: 'Yaw Phones', phone: '0277000004' }); down = false; assert.equal(d.code, 'upstream'); assert.match(d.json.error.message, /not be added twice/);
+});
+
+test('a payment text is never lost: every refusal is one the phone tries again', async () => {
+  await pin(ama.token);
+  const d = (await api('POST', '/devices', { token: ama.token, body: { name: 'Till', sms: true } })).json.device_token;
+  const send = (...ids) => api('POST', '/sms', { token: d, body: { messages: ids.map(id => ({ id, from: 'MobileMoney', text: 'Payment received', received_at: '2026-12-30T10:00:00Z' })) } });
+  // The phone app throws a text away after a 400, so n8n's own refusals must not come through as one
+  for (const code of ['paused', 'not_ready', 'validation', 'not_found']) { refuse = { code, message: 'No.' }; assert.equal((await send('keep-1')).status, 503, code); }
+  refuse = null; assert.deepEqual((await send('keep-1')).json.accepted, ['keep-1']);
+  // A second try while the first is still being saved must not hear "we have it"
+  let go; slow = new Promise(ok => { go = ok; }); const n = calls.length, first = send('keep-2');
+  while (calls.length === n) await new Promise(r => setTimeout(r, 5));
+  assert.equal((await send('keep-2')).status, 503); assert.deepEqual((await send('keep-1', 'keep-2')).json.accepted, ['keep-1'], 'only what is saved'); go();
+  assert.deepEqual((await first).json.accepted, ['keep-2']); slow = null;
+  assert.deepEqual((await send('keep-2')).json.accepted, ['keep-2']); assert.equal(calls.length, n + 1);
+  // One that got stuck half way is sent again
+  await db.prepare('INSERT INTO sms_seen (shop_id, id, at) VALUES (?,?,?)').bind('ama', 'keep-3', -(Date.now() - 61e3)).run();
+  assert.deepEqual((await send('keep-3', 'keep-3')).json.accepted, ['keep-3']); assert.equal(calls.length, n + 2); assert.equal(calls.at(-1).params.messages.length, 1);
+});
+
+test('setup codes: clear words when one was replaced, and one shop never cancels another shop\'s code', async () => {
+  await pin(admin.token); await pin(ama.token);
+  const phone = '0277000010', ip = '10.5.0.1', start = code => api('POST', '/auth/activate', { body: { code, phone, password: PW, pin: PIN }, ip });
+  const finish = async a => api('POST', '/auth/activate/confirm', { body: { setup_token: a.json.setup_token, code: await totp(a.json.totp_secret, step()), client: 'mobile' }, ip });
+  const one = await ownerCode('ama', phone, 'Abena'), a = await start(one), two = await ownerCode('ama', phone, 'Abena');
+  const old = await finish(a); assert.equal(old.code, 'invalid_code'); assert.match(old.json.error.message, /newer setup code/);
+  assert.match((await start(one)).json.error.message, /newest code/);
+  // Another shop's owner adds the same number as staff: the first code still works, and theirs is refused before it is used up
+  await pin(kofi.token = (await signIn(kofi)).json.session.token);
+  const staff = (await api('POST', '/staff', { token: kofi.token, body: { name: 'Abena', phone } })).json.code, b = await start(staff);
+  const done = await finish(await start(two)); assert.equal(done.status, 200, JSON.stringify(done.json));
+  assert.equal((await finish(b)).status, 409); assert.equal((await start(staff)).status, 409);
+  assert.ok((await db.prepare('SELECT code_hash FROM codes WHERE role = ? AND phone = ? AND used_at IS NULL').bind('staff', '+233277000010').first()));
+  // The owner who was already there is told, and a removed person can't come back with a code they still had
+  await Promise.all(waiting); assert.ok(await db.prepare("SELECT 1 FROM alerts a JOIN users u ON u.id = a.user_id WHERE a.kind = 'new_owner' AND u.phone = '+233241234567'").first());
+  const three = await ownerCode('ama', phone, 'Abena'), id = (await db.prepare("SELECT id FROM users WHERE phone = '+233277000010'").first()).id;
+  assert.equal((await api('DELETE', '/admin/users/' + id, { token: admin.token })).status, 200); assert.equal((await start(three)).code, 'invalid_code');
+});
+
+test('a stranger typing wrong passwords does not lock the owner out of the place they always use', async () => {
+  const l = (password, ip) => api('POST', '/auth/login', { body: { phone: kofi.phone, password }, ip }), home = '10.6.0.1';
+  assert.equal((await signIn(kofi, { ip: home })).status, 200);
+  for (let i = 0; i < 5; i++) await l('wrong' + i, '10.6.1.' + i);
+  assert.equal((await l(PW, '10.6.2.1')).code, 'locked'); assert.equal((await l(PW, home)).status, 200);
+  for (let i = 0; i < 5; i++) await l('wrong' + i, home); assert.equal((await l(PW, home)).code, 'locked', 'and still only five tries there');
+  await db.prepare('DELETE FROM strikes').run();
+  assert.deepEqual(['1.2.3.4', '2001:db8:0:1:aaaa:bbbb:cccc:dddd', '2001:DB8::1:0:0:0:9', '::1'].map(netOf), ['1.2.3.4', '2001:db8:0:1::', '2001:db8:0:1::', '0:0:0:0::']);
+});
+
+test('one account cannot use up everyone\'s n8n runs', async () => {
+  const id = (await db.prepare('SELECT id FROM users WHERE phone = ?').bind('+233241234567').first()).id;
+  await db.prepare('INSERT INTO rate (key, start, n) VALUES (?1, ?2, 600) ON CONFLICT (key) DO UPDATE SET n = 600, start = ?2').bind('n8n:' + id, Date.now()).run();
+  const n = calls.length; assert.equal((await api('GET', '/summary', { token: ama.token })).code, 'rate_limited'); assert.equal(calls.length, n);
+  await db.prepare("DELETE FROM rate WHERE key LIKE 'n8n:%'").run();
 });
 
 test('nothing readable in the database, and no inner errors in answers', async () => {

@@ -34,6 +34,13 @@ export function checkPin(pin, phone) {
   if (d.every((x, i) => !i || x - d[i - 1] === step) || new Set(pin).size < 3 || phone.includes(pin)) invalid('That PIN is easy to guess. Choose another one.');
 }
 
+/** What a network counts as in the limits below. One home or phone gets a whole /64 of IPv6 addresses, so those count as one. */
+export function netOf(ip) {
+  if (!ip.includes(':')) return ip;
+  const [a, b] = ip.toLowerCase().split('::'), left = a ? a.split(':') : [], right = b ? b.split(':') : [];
+  const all = b === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return all.slice(0, 4).map(x => x.replace(/^0+(?=.)/, '')).join(':') + '::';
+}
 /** Counts a request. Throws once there are more than `max` in the window. One statement, so parallel requests can't slip past. */
 export async function rate(db, key, max, windowMs) {
   const now = Date.now();

@@ -20,7 +20,10 @@ export async function callShop(c, action, who, params = {}, timeout = 25e3) {
   console.error('n8n refused', action, r?.status);
   fail(502, 'upstream', "Your shop's records can't be reached right now. Try again in a minute.");
 }
-const ask = (c, action, params, timeout) => callShop(c, action, c.session.user, params, timeout);
+const ask = async (c, action, params, timeout) => {
+  await rate(c.env.DB, 'n8n:' + c.session.user_id, 600, HOUR);   // far above real use; stops one account from using up every shop's n8n runs
+  return callShop(c, action, c.session.user, params, timeout);
+};
 
 function dayOf(v) {
   const d = v ?? today();
@@ -124,10 +127,13 @@ export async function addStaff(c, body) {
   await audit(c, 'staff_added', u, name);
   return out;
 }
+// Someone who was removed must not come back with a setup code they still had
+const noCodes = (c, phone, role, shop) => c.env.DB.prepare('DELETE FROM codes WHERE phone = ? AND role = ? AND shop_id = ? AND used_at IS NULL').bind(phone, role, shop).run();
 export async function removeStaff(c, id) {
   owner(c); needPin(c);
-  const gone = await c.env.DB.prepare("DELETE FROM users WHERE id = ? AND shop_id = ? AND role = 'staff' RETURNING name").bind(id, c.session.user.shop_id).first();
+  const gone = await c.env.DB.prepare("DELETE FROM users WHERE id = ? AND shop_id = ? AND role = 'staff' RETURNING name, phone").bind(id, c.session.user.shop_id).first();
   if (!gone) fail(404, 'not_found', 'No staff member with that ID.');
+  await noCodes(c, gone.phone, 'staff', c.session.user.shop_id);
   await audit(c, 'staff_removed', c.session.user, gone.name);
   return { ok: true };
 }
@@ -178,8 +184,9 @@ export async function adminAppOnly(c, id, body) {
 }
 export async function adminRemove(c, id) {
   admin(c); needPin(c);
-  const gone = await c.env.DB.prepare("DELETE FROM users WHERE id = ? AND role = 'owner' RETURNING shop_id").bind(id).first();
+  const gone = await c.env.DB.prepare("DELETE FROM users WHERE id = ? AND role = 'owner' RETURNING shop_id, phone").bind(id).first();
   if (!gone) fail(404, 'not_found', 'No owner with that ID.');
+  await noCodes(c, gone.phone, 'owner', gone.shop_id);
   await audit(c, 'owner_removed', c.session.user, gone.shop_id);
   return { ok: true };
 }
