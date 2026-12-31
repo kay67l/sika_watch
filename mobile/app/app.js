@@ -53,7 +53,6 @@ const AGENTS = {
     { id: 'home', label: 'Today', icon: 'home', view: viewHome, load: day => api('GET', '/summary?day=' + day) },
     { id: 'pay', label: 'Payments', icon: 'pay', view: viewPay, load: day => api('GET', '/transactions?day=' + day) },
     { id: 'cash', label: 'Cash', icon: 'cash', staff: true, view: viewCash, load: day => api('GET', '/cash?day=' + day) },
-    { id: 'checks', label: 'Checks', icon: 'check', view: viewChecks, load: () => api('GET', '/payment-checks') },
     { id: 'ask', label: 'Ask', icon: 'ask', view: viewAsk }] }
 };
 const staff = () => S.me && S.me.user.role === 'staff';
@@ -93,7 +92,7 @@ async function loadMe() { try { const me = await api('GET', '/me'); if (me.user.
 // A separate, weaker key for work in the background: it can send MoMo SMS and read alerts, nothing else
 const linkPhone = () => { if (!N || demo || staff()) return; const i = info(); if (!i.linked) raw('POST', '/devices', { name: DEVICE.device_name }).then(() => { if (S.in && !S.locked) draw(); }); };
 const linkSms = async () => { await api('POST', '/devices', { name: DEVICE.device_name, sms: true }); N.sendNow(); draw(); };
-function signedOut(msg, keep = false) { closeSheet(false); if (N && !demo) N.signedOut(keep); demo = null; Object.assign(S, { waiting: 0, unpaid: '', sub: null, in: false, locked: false, me: null, data: {}, chat: [], f: {}, busy: false }); S.door = 'welcome'; S.err = msg || ''; draw(); }
+function signedOut(msg, keep = false) { closeSheet(false); if (N && !demo) N.signedOut(keep); demo = null; Object.assign(S, { unpaid: '', sub: null, in: false, locked: false, me: null, data: {}, chat: [], f: {}, busy: false }); S.door = 'welcome'; S.err = msg || ''; draw(); }
 
 /* ---------- PIN: opening the app, and before anything sensitive ---------- */
 let pin = '', pinDone = null, pinBusy = false;
@@ -131,6 +130,23 @@ const staffPaint = () => h`<h2>Staff</h2>${newCode ? h`<p>Give this code to ${ne
   ${newCode ? h`<button class="btn ton" data-act="staff">Add another person</button>` : h`<form class="sec" data-form="staff">${field('sname', 'Name', 'autocomplete="off" maxlength="40" required')}${field('sphone', 'Phone number', 'type="tel" autocomplete="off" required')}<p class="err" role="alert">${S.err}</p><button class="btn go">Make a code</button></form>`}<button class="btn txt" data-act="close">Close</button>`;
 async function staffSheet() { sheet(staffPaint); const r = await api('GET', '/staff'); team = r.staff; if (S.sheet === staffPaint) { const v = ['sname', 'sphone'].map(i => $('#' + i) && $('#' + i).value); drawSheet(); if (!newCode) { $('#sname').value = v[0] || ''; $('#sphone').value = v[1] || ''; } } }
 
+/* ---------- the budget: one row of the shop's Google Sheet is changed at a time ---------- */
+const B = { lines: null, edit: null, sure: false };   // edit: the row being changed; {} is a new one
+const KIND = { income: 'Money in', expense: 'Money out', transfer: 'Not counted as spending' };
+const budgetPaint = () => { const e = B.edit, isNew = e && !e.category;
+  if (!e) return h`<h2>Your budget</h2><p class="soft">Amounts are for one day. Changes are saved to your Google Sheet too.</p>${B.lines ? h`<div class="rows">${B.lines.map(l => h`<button class="row" data-budget="${l.category}"><div class="m"><b>${l.category}</b><p>${KIND[l.type] || ''}</p></div><span class="num">${money(l.planned)}</span>${ic('right')}</button>`)}</div><button class="btn ton" data-act="budgetNew">Add a category</button>` : h`<div class="sk"></div>`}<button class="btn txt" data-act="close">Close</button>`;
+  if (B.sure) return h`<h2>Delete ${e.category}?</h2><p>It is removed from your budget and your Google Sheet. Payments you already have are not deleted.</p><button class="btn ton dan" data-act="budgetDelete">Delete ${e.category}</button><button class="btn txt" data-act="budgetKeep">Keep it</button>`;
+  return h`<h2>${isNew ? 'Add a category' : e.category}</h2><form class="sec" data-form="budget">${isNew && h`${field('bname', 'Name', 'autocomplete="off" maxlength="40" required')}<div class="months" role="group" aria-label="What is it for">${['expense', 'income'].map(k => h`<button type="button" data-kind="${k}" aria-pressed="${k === B.kind ? 'true' : 'false'}">${KIND[k]}</button>`)}</div>`}${field('bamount', 'Amount a day, GHS', 'inputmode="decimal" autocomplete="off" required')}<p class="err" role="alert">${S.err}</p><button class="btn go">Save</button></form>${!isNew && !e.fixed && h`<button class="btn txt dan" data-act="budgetSure">Delete this category</button>`}<button class="btn txt" data-act="budgetList">Back</button>`; };
+const typed = () => ({ n: $('#bname') ? $('#bname').value : '', a: $('#bamount') ? $('#bamount').value : '' });
+const retype = v => { if ($('#bname')) $('#bname').value = v.n; if ($('#bamount')) $('#bamount').value = v.a; };
+function budgetList() { Object.assign(B, { edit: null, sure: false }); S.err = ''; sheet(budgetPaint); }
+function budgetEdit(l) { Object.assign(B, { edit: l, sure: false, kind: 'expense', id: rid() }); S.err = ''; sheet(budgetPaint); if (l.category) $('#bamount').value = l.planned; $(l.category ? '#bamount' : '#bname').focus(); }
+async function budgetSend(body, said) {   // the PIN sheet may take this one's place, so what was typed is put back
+  const v = typed(); if (S.busy) return; S.busy = true;
+  try { B.lines = (await api('POST', '/budget', { request_id: B.id, ...body })).lines; S.busy = false; toast(said); delete S.data.home; budgetList(); draw(); load(); }
+  catch (x) { S.busy = false; if (!S.in || S.locked || S.unpaid) return; S.err = x.code === 'handled' ? '' : x.message; B.sure = false; sheet(budgetPaint); retype(v.a || v.n ? v : { n: '', a: B.edit.planned ?? '' }); }
+}
+
 /* ---------- the shop screens ---------- */
 const dayBar = () => h`<div class="day"><button class="ib" data-day="-1" aria-label="Day before">${ic('left')}</button><b>${dayName(S.day)}</b><button class="ib" data-day="1" aria-label="Day after" ${S.day >= today() ? new Safe('disabled') : ''}>${ic('right')}</button></div>`;
 const txRow = t => h`<li class="row"><div class="m"><b>${t.party || 'Unknown'}</b><p>${t.time} · ${t.category}${t.fee ? h` · fee ${money(t.fee)}` : ''}</p></div><span class="num ${t.direction === 'in' ? 'in' : ''}">${money(t.direction === 'in' ? t.amount : -t.amount, true)}</span></li>`;
@@ -141,7 +157,7 @@ function viewHome(d) {
     <div class="ledger"><div><span>Money out</span><span class="num">${money(d.money_out)}</span></div><div><span>Fees and tax</span><span class="num">${money(d.fees)}</span></div><div class="net"><span>Left after costs</span><span class="num">${money(d.net)}</span></div></div></div></section>
   <div class="wrap">${updateNote()}${waitNote()}${oddNote()}${smsNote()}
     ${c.missing > 0 ? note('bad', 'warn', `${ghs(c.missing)} of cash is missing`, `Staff logged ${ghs(c.logged)}. You counted ${ghs(c.counted)}.`, 'data-tab="cash"') : c.logged > 0 && c.counted === null ? note('warn', 'cash', 'Count today’s cash', `Staff have logged ${ghs(c.logged)} in cash sales.`, 'data-tab="cash"') : c.counted !== null && c.extra > 0 ? note('warn', 'warn', `${ghs(c.extra)} more cash than logged`, 'A sale may not have been logged.', 'data-tab="cash"') : c.counted !== null && c.logged > 0 ? note('ok', 'ok', 'Cash is complete', `${ghs(c.counted)} counted.`) : ''}
-    <section class="sec"><header><h2>Against your budget</h2><button class="link" data-act="report">Full report</button></header>${d.lines.length ? h`<div class="rows">${d.lines.map(l => h`<div class="bud"><div><b>${l.category}</b><span class="num ${l.type === 'expense' && l.variance < 0 ? 'badt' : ''}">${money(l.actual)} <span class="soft">of ${money(l.planned)}</span></span></div><span class="tr"><i class="${l.type === 'income' ? (l.variance >= 0 ? 'good' : '') : l.variance < 0 ? 'over' : ''}" data-w="${Math.round(100 * l.actual / max(l))}"></i></span>${l.type === 'expense' && l.variance < 0 ? h`<p class="small badt">${ghs(-l.variance)} over budget</p>` : ''}</div>`)}</div>` : h`<p class="empty">No budget set yet.</p>`}</section>
+    <section class="sec"><header><h2>Against your budget</h2><button class="link" data-act="report">Full report</button></header>${d.lines.length ? h`<div class="rows">${d.lines.map(l => h`<div class="bud"><div><b>${l.category}</b><span class="num ${l.type === 'expense' && l.variance < 0 ? 'badt' : ''}">${money(l.actual)} <span class="soft">of ${money(l.planned)}</span></span></div><span class="tr"><i class="${l.type === 'income' ? (l.variance >= 0 ? 'good' : '') : l.variance < 0 ? 'over' : ''}" data-w="${Math.round(100 * l.actual / max(l))}"></i></span>${l.type === 'expense' && l.variance < 0 ? h`<p class="small badt">${ghs(-l.variance)} over budget</p>` : ''}</div>`)}</div>` : h`<p class="empty">No budget set yet.</p>`}<button class="btn ton" data-act="budget">Change the budget</button></section>
     ${d.balance != null ? h`<p class="soft">Last MoMo balance seen: <b class="num">${ghs(d.balance)}</b></p>` : ''}</div>`;
 }
 function viewPay(d) { return h`<section class="hero"><div>${dayBar()}</div></section><div class="wrap">${d.items.length ? h`<ul class="rows">${d.items.map(txRow)}</ul>` : h`<p class="empty">No payments ${S.day === today() ? 'yet today' : 'on this day'}.</p>`}${d.cursor && h`<button class="btn ton" data-act="more">Show earlier payments</button>`}</div>`; }
@@ -153,9 +169,6 @@ function viewCash(d) {
     ${own && h`<section class="sec"><button class="btn ton" data-act="count">${d.counted === null ? 'Count the cash' : 'Count again'}</button></section>`}
     <section class="sec"><h2>Cash sales</h2>${d.sales.length ? h`<ul class="rows">${d.sales.slice().reverse().map(s => h`<li class="row"><div class="m"><b>${s.item}</b><p>${s.time}${own && h` · ${s.person}`}</p></div><span class="num">${money(s.amount)}</span></li>`)}</ul>` : h`<p class="empty">No cash sales logged${t ? ' yet' : ''}.</p>`}</section></div>`;
 }
-const ST = { waiting: 'Waiting for the payment', owner_check: 'Needs you to decide' };
-function viewChecks(d) { const open = d.items.filter(c => ST[c.status]);
-  return h`<div class="wrap"><section class="sec"><h2>Customers who say they paid</h2>${open.length ? h`<div class="rows">${open.map(c => h`<div class="check"><header><b>${c.customer || c.sender || 'Customer'}</b><span class="num">${c.amount ? ghs(c.amount) : ''}</span></header><p class="soft">${ST[c.status]}. ${c.note}</p>${c.txn_id && h`<p class="small soft">Transaction ID ${c.txn_id}</p>`}<div class="two"><button class="btn ton dan" data-check="reject" data-id="${c.id}">Reject</button><button class="btn go" data-check="confirm" data-id="${c.id}">Confirm</button></div></div>`)}</div>` : h`<p class="empty">${d.on === false ? 'Customer payment checks are not switched on for your shop.' : 'Nobody is waiting for you to check a payment.'}</p>`}</section></div>`; }
 const SUG = ['How much did I sell today?', 'What did I spend this week?', 'Who is my best customer?'];
 function viewAsk() { return h`<div class="chat">${S.chat.length ? S.chat.map(m => h`<p class="${m.me ? 'me' : 'bot'}">${m.t}</p>`) : h`<h2>Ask about your money</h2><div class="sug">${SUG.map(q => h`<button data-ask="${q}">${q}</button>`)}</div>`}${S.busy && h`<p class="bot">Checking…</p>`}</div>`; }
 const updateNote = () => { const u = demo ? null : info().update; if (!u) return ''; if (u.state === 'ready') return h`<div class="note info">${ic('phone')}<div><b>Version ${u.name} is ready</b>${u.notes}<button class="btn go" data-act="install">Restart to update</button></div></div>`; return ''; };
@@ -172,11 +185,11 @@ const waitNote = () => { const i = info(); if (!N || demo || staff()) return '';
 const smsNote = () => { const i = info(); return N && !demo && !staff() && !i.sms && N.get('smsAsked') !== '1' ? note('info', 'phone', 'Is the shop’s MoMo SIM in this phone?', 'Turn on MoMo SMS reading so payments log themselves.', 'data-act="settings"') : ''; };
 
 function drawApp() {
-  const t = tab(), d = S.data[t.id], a = (S.me.agents || []).find(x => x.id === S.agent) || { name: 'MoMo' }, w = S.waiting;
+  const t = tab(), d = S.data[t.id], a = (S.me.agents || []).find(x => x.id === S.agent) || { name: 'MoMo' };
   return h`${demo && h`<div class="demo"><span>Sample shop. Nothing here is real.</span><button data-act="endDemo">Leave</button></div>`}<header id="bar"><button class="who" data-act="agents" aria-label="${S.me.shop.name}, ${a.name}. Switch agent"><b>${S.me.shop.name}</b><span>${a.name}${ic('down')}</span></button><button class="ib" data-act="settings" aria-label="Settings">${ic('gear')}</button></header>
   <main>${S.unpaid ? viewUnpaid() : t.load && !d ? (S.err ? h`<div class="wrap">${note('bad', 'warn', 'Could not load this', S.err)}<button class="btn ton" data-act="retry">Try again</button></div>` : h`<div class="wrap" aria-label="Loading"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>`) : t.view(d)}</main>
   ${!S.unpaid && t.id === 'ask' && h`<form class="ask" data-form="ask"><input id="q" name="q" aria-label="Your question" placeholder="Type a question" autocomplete="off" maxlength="300" required><button aria-label="Send">${ic('send')}</button></form>`}
-  ${!S.unpaid && tabs().length > 1 && h`<nav>${tabs().map(x => h`<button data-tab="${x.id}" ${x.id === t.id ? new Safe('aria-current="page"') : ''}>${ic(x.icon)}${x.label}${x.id === 'checks' && w > 0 && h`<i class="dot" aria-label="${w} waiting">${w}</i>`}</button>`)}</nav>`}`;
+  ${!S.unpaid && tabs().length > 1 && h`<nav>${tabs().map(x => h`<button data-tab="${x.id}" ${x.id === t.id ? new Safe('aria-current="page"') : ''}>${ic(x.icon)}${x.label}</button>`)}</nav>`}`;
 }
 function draw() {
   if (N) N.bars(!S.in ? S.door !== 'welcome' : S.locked || !S.me);
@@ -189,10 +202,10 @@ function draw() {
 }
 async function load(force) {
   const t = tab(), day = S.day; if (S.unpaid || !t.load) return; if (force) delete S.data[t.id]; S.err = ''; if (force) draw();
-  try { const d = await t.load(day); if (day !== S.day || S.locked || !S.in) return; S.data[t.id] = d; if (t.id === 'home') S.waiting = d.checks_waiting; if (t.id === 'checks') S.waiting = d.items.filter(c => /waiting|owner_check/.test(c.status)).length; if (tab() === t) draw(); }
+  try { const d = await t.load(day); if (day !== S.day || S.locked || !S.in) return; S.data[t.id] = d; if (tab() === t) draw(); }
   catch (e) { if (e.code === 'handled') { if (S.in && !S.locked && !S.unpaid && S.day !== today()) { S.day = today(); S.data = {}; draw(); load(); } return; } S.err = e.message; if (tab() === t) draw(); }
 }
-const setDay = d => { S.day = d > today() ? today() : d; const c = S.data.checks; S.data = c ? { checks: c } : {}; draw(); load(); };
+const setDay = d => { S.day = d > today() ? today() : d; S.data = {}; draw(); load(); };
 const toast = t => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 3200); };
 const amount = v => { const s = String(v).replace(/,/g, '').trim(); return /^\d+(\.\d{1,2})?$/.test(s) ? Number(s) : NaN; };
 
@@ -227,7 +240,9 @@ const ACT = {
   count() { const d = S.data.cash, id = rid(); S.err = ''; S.countId = id; sheet(() => h`<h2>Count the cash</h2><p class="soft">Count the notes and coins your staff handed over, then type the total. Don’t include your own cash sales.</p><form class="sec" data-form="count">${field('counted', 'Total counted, GHS', 'inputmode="decimal" autocomplete="off" required')}<p class="err" role="alert">${S.err}</p><button class="btn go">Check it</button></form><button class="btn txt" data-act="close">Not now</button>`); $('#counted').focus(); },
   async more() { const d = S.data.pay, r = await api('GET', `/transactions?day=${S.day}&cursor=${encodeURIComponent(d.cursor)}`); d.items.push(...r.items); d.cursor = r.cursor; draw(); },
   async sms() { const on = !info().sms; N.set('smsAsked', '1'); if (on) { const r = await api('POST', '/devices', { name: DEVICE.device_name, sms: true }); if (r) N.setSms(true); } else N.setSms(false); reopen(); },
-  staff: () => { newCode = null; S.err = ''; return staffSheet(); }, odd: () => sheet(oddPaint), linkSms, sendNow: () => { N.sendNow(); toast(info().online ? 'Trying now' : 'No internet yet. They will go once you are online.'); }, sub: () => { S.sub = null; S.subErr = ''; sheet(subPaint); return getSub(); },
+  staff: () => { newCode = null; S.err = ''; return staffSheet(); }, budget: async () => { B.lines = null; budgetList(); try { B.lines = (await api('GET', '/budget')).lines; if (S.sheet === budgetPaint) drawSheet(); } catch (e) { closeSheet(); throw e; } },
+  budgetNew: () => budgetEdit({}), budgetList, budgetSure: () => { B.sure = true; drawSheet(); }, budgetKeep: () => budgetEdit(B.edit), budgetDelete: () => budgetSend({ action: 'delete', category: B.edit.category }, `${B.edit.category} deleted`),
+  odd: () => sheet(oddPaint), linkSms, sendNow: () => { N.sendNow(); toast(info().online ? 'Trying now' : 'No internet yet. They will go once you are online.'); }, sub: () => { S.sub = null; S.subErr = ''; sheet(subPaint); return getSub(); },
   async pay() { const r = await api('POST', '/subscription/pay', { months: S.months || 1 }); if (demo) return toast('In the real app the payment page opens here.'); if (N && N.openLink(r.url)) S.paying = true; else toast('The payment page could not be opened. Try again.'); },
   whatsapp: () => { if (!N || demo || !N.openLink('https://wa.me/' + S.sub.whatsapp.replace(/\D/g, ''))) toast('WhatsApp could not be opened.'); },
   async paid() { if (staff()) { S.unpaid = ''; draw(); return load(true); } await getSub(true); if (S.unpaid) toast(S.subErr || 'No payment seen yet. It can take a minute.'); },
@@ -241,8 +256,9 @@ document.addEventListener('click', e => {
   if (d.tab) { S.tab = d.tab; S.err = ''; draw(); return load(); }
   if (d.agent) { S.agent = d.agent; S.tab = tabs()[0].id; closeSheet(); draw(); return load(); }
   if (d.ask) return ask(d.ask);
-  if (d.check) return guard(async () => { b.disabled = true; try { await api('POST', `/payment-checks/${d.id}/${d.check}`); toast(d.check === 'confirm' ? 'Confirmed' : 'Rejected'); delete S.data.home; await load(); } finally { b.disabled = false; } });
   if (d.odd) { N.decide(d.id, d.odd === 'yes'); toast(d.odd === 'yes' ? 'Sent to your records' : 'Removed'); if (odd().length) drawSheet(); else closeSheet(); return draw(); }
+  if (d.budget) return budgetEdit(B.lines.find(l => l.category === d.budget));
+  if (d.kind) { const v = typed(); B.kind = d.kind; drawSheet(); return retype(v); }
   if (d.months) { S.months = Number(d.months); return S.sheet ? drawSheet() : draw(); }
   if (d.unstaff) return guard(async () => { await api('DELETE', '/staff/' + d.unstaff); toast('Removed. Their phone is signed out.'); newCode = null; await staffSheet(); });
   if (d.kick) return guard(async () => { await api('DELETE', '/auth/sessions/' + d.kick); toast('Signed out of that device'); reopen(); });
@@ -255,6 +271,9 @@ document.addEventListener('submit', async e => {
   if (k === 'sale') { const n = amount(v('amount')), item = v('item').trim(); if (!(n > 0)) { S.err = 'Type the amount in numbers, like 100 or 12.50.'; return draw(); }
     const body = JSON.stringify([item, n]); if (S.sale !== body) { S.sale = body; S.saleId = rid(); }   // the same sale sent twice after a lost connection is logged once
     S.busy = true; S.err = ''; draw(); try { S.data.cash = await api('POST', '/cash', { type: 'sale', request_id: S.saleId, items: [{ item, amount: n }] }); S.sale = null; delete S.data.home; draw.keep = false; toast(`${item}, ${ghs(n)} saved`); } catch (x) { if (x.code !== 'handled') S.err = x.message; } S.busy = false; return draw(); }
+  if (k === 'budget') { const t = typed(), n = amount(t.a), name = B.edit.category || t.n.trim().replace(/\s+/g, ' '), bad = m => { S.err = m; drawSheet(); retype(t); };
+    if (!(n >= 0)) return bad('Type the amount in numbers, like 50.'); if (!B.edit.category && B.lines.some(l => l.category.toLowerCase() === name.toLowerCase())) return bad('You already have a category with that name.');
+    return budgetSend({ action: 'save', category: name, type: B.edit.type || B.kind, planned: n }, `${name} saved`); }
   if (k === 'staff') { const who = { name: v('sname').trim(), phone: v('sphone') }; S.busy = true; try { newCode = { name: who.name, ...await api('POST', '/staff', who) }; S.err = ''; } catch (x) { if (!S.in || S.locked) { S.busy = false; return; } S.err = x.code === 'handled' ? '' : x.message; } S.busy = false; const er = S.err; guard(staffSheet); S.err = er; drawSheet(); if (!newCode) { $('#sname').value = who.name; $('#sphone').value = who.phone; } return; }
   if (k === 'count') { const n = amount(v('counted')); const typed = v('counted'); if (!(n >= 0)) { S.err = 'Type the amount in numbers, like 480.'; drawSheet(); $('#counted').value = typed; return; } S.busy = true; try { const r = await api('POST', '/cash', { type: 'count', request_id: S.countId, amount: n, day: S.day }); S.data.cash = r; delete S.data.home; S.busy = false; closeSheet(); draw(); } catch (x) { if (x.code !== 'handled') { S.err = x.message; drawSheet(); $('#counted').value = typed; } } S.busy = false; return; }
   e.target.querySelectorAll('input').forEach(i => { S.f[i.id] = i.value; }); const at = S.door; S.busy = true; S.err = ''; draw();

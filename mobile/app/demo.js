@@ -27,10 +27,8 @@
       tx('12:45', 'in', 365, 'Adjoa Frimpong', 'Sales'), tx('15:20', 'out', 60, 'ECG prepaid', 'Bills')];
     const cash = {};
     cash[today()] = { sales: [{ id: 's1', time: '09:14', person: 'Esi', item: 'Shirt', amount: 100 }, { id: 's2', time: '11:02', person: 'Esi', item: 'Shoes', amount: 200 }, { id: 's3', time: '12:50', person: 'Kofi', item: 'Belt', amount: 45 }], count: null };
-    const checks = [
-      { id: 'C1', customer: 'Ama Serwaa', amount: 150, sender: 'Ama Serwaa', txn_id: '', status: 'waiting', time: '12:21', note: 'No matching payment has arrived yet.' },
-      { id: 'C2', customer: 'Kwabena Darko', amount: 130, sender: 'Kwabena Darko', txn_id: '40718264513', status: 'owner_check', time: '12:04', note: 'A payment of this amount came in at 12:02.' }];
-    const budget = [['Sales', 'income', 1500], ['Stock', 'expense', 300], ['Transport', 'expense', 60], ['Airtime', 'expense', 15], ['Bills', 'expense', 40]];
+    const budget = [['Sales', 'income', 1500], ['Stock', 'expense', 300], ['Transport', 'expense', 60], ['Airtime', 'expense', 15], ['Bills', 'expense', 40], ['Other', 'expense', 20]];
+    const budgetView = () => ({ lines: budget.map(([category, type, planned]) => ({ category, type, planned, fixed: /^(Sales|Other)$/.test(category) })) });
 
     const err = (status, code, message) => ({ status, json: { error: { code, message } } });
     const ok = (json, status = 200) => ({ status, json });
@@ -51,7 +49,7 @@
       const momo = sum('in', 'amount'), out = sum('out', 'amount'), fees = r2(sum('in', 'fee') + sum('out', 'fee')), money_in = r2(momo + c.logged);
       const lines = budget.map(([category, type, planned]) => { const actual = category === 'Sales' ? money_in : r2(t.filter(x => x.category === category).reduce((a, x) => a + x.amount, 0)); return { category, type, planned, actual, variance: r2(type === 'income' ? actual - planned : planned - actual) }; });
       const net = r2(money_in - out - fees), plan_net = lines.reduce((a, l) => a + (l.type === 'income' ? l.planned : -l.planned), 0);
-      return { day, money_in, momo_in: momo, cash_in: c.logged, money_out: out, fees, net, plan_net, balance: 2184.35, count: t.length + c.sales.length, lines, cash: { logged: c.logged, counted: c.counted, missing: c.missing, extra: c.extra }, checks_waiting: checks.filter(x => /waiting|owner_check/.test(x.status)).length };
+      return { day, money_in, momo_in: momo, cash_in: c.logged, money_out: out, fees, net, plan_net, balance: 2184.35, count: t.length + c.sales.length, lines, cash: { logged: c.logged, counted: c.counted, missing: c.missing, extra: c.extra }, checks_waiting: 0 };
     };
     const more = (r, x) => { Object.assign(r.json.error, x); return r; };
     const fail = (code, message) => ++S.tries >= 5 ? (S.tries = 0, more(err(423, 'locked', 'Too many wrong tries. Try again in 15 minutes.'), { retry_minutes: 15 })) : err(401, code, message);
@@ -76,7 +74,7 @@
       S.last = now();
       if (k === 'POST /auth/pin') { if (body.pin !== PIN) return wrongPin(); S.tries = 0; S.pinUntil = now() + PIN_MS; return ok({ pin_until: new Date(S.pinUntil).toISOString() }); }
       if (k === 'GET /me') return ok({ user: user(), shop, pin_until: S.pinUntil ? new Date(S.pinUntil).toISOString() : null, agents: opt.agents || [{ id: 'momo', name: 'MoMo and cash', status: 'on' }, { id: 'stock', name: 'Stock', status: 'soon' }] });
-      if (!sub.active && /^\/(summary|transactions|report|cash|payment-checks|ask)/.test(p)) return err(402, 'subscription_required', S.role === 'staff' ? 'Sika Watch is not paid for. Please tell the owner.' : sub.blocked ? 'This account has been stopped. Please contact Sika Watch.' : 'Pay for the first month to open Sika Watch.');
+      if (!sub.active && /^\/(summary|transactions|report|cash|budget|ask)/.test(p)) return err(402, 'subscription_required', S.role === 'staff' ? 'Sika Watch is not paid for. Please tell the owner.' : sub.blocked ? 'This account has been stopped. Please contact Sika Watch.' : 'Pay for the first month to open Sika Watch.');
       if (k === 'GET /cash' && S.role === 'staff') return ok(cashView(today()));
       if (k === 'POST /cash') {
         const c = cash[body.day || today()] = cash[body.day || today()] || { sales: [], count: null };
@@ -103,8 +101,11 @@
       if (k === 'GET /summary') return ok(summary(day));
       if (k === 'GET /transactions') return ok({ day, items: list(day).reverse(), cursor: null });
       if (k === 'GET /cash') return ok(cashView(day));
-      if (k === 'GET /payment-checks') return ok({ on: true, items: checks.filter(x => /waiting|owner_check/.test(x.status)) });
-      if ((m = k.match(/^POST \/payment-checks\/(\w+)\/(confirm|reject)$/))) { const e = needPin(); if (e) return e; const c = checks.find(x => x.id === m[1]); if (!c) return err(404, 'not_found', 'That check is gone.'); c.status = m[2] === 'confirm' ? 'confirmed' : 'rejected'; return ok({ message: 'Done.', item: { id: c.id, status: c.status } }); }
+      if (k === 'GET /budget') return ok(budgetView());
+      if (k === 'POST /budget') { const e = needPin(); if (e) return e; const name = String(body.category || '').trim(), at = budget.findIndex(b => b[0].toLowerCase() === name.toLowerCase());
+        if (body.action === 'delete') { if (at < 0) return err(404, 'not_found', 'That category is gone.'); if (budgetView().lines[at].fixed) return err(400, 'validation', 'This category has to stay.'); budget.splice(at, 1); return ok(budgetView()); }
+        if (!name || name.length > 40 || !(body.planned >= 0) || body.planned > 100000) return err(400, 'validation', 'That amount does not look right.');
+        if (at < 0) budget.push([name, body.type, r2(body.planned)]); else budget[at][2] = r2(body.planned); return ok(budgetView()); }
       if (k === 'GET /report') { const e = needPin(); if (e) return e; const s = summary(day); return ok(Object.assign(s, { summary: `Money in was GHS ${m2(s.money_in)} against a target of GHS 1,500.00. You ended the day at GHS ${m2(s.net)} after costs and fees.` })); }
       if (k === 'POST /ask') { const e = needPin(); if (e) return e; const s = summary(today()), t = String(body.text).toLowerCase();
         if (/fee|charge/.test(t)) return ok({ text: `MoMo fees today: GHS ${m2(s.fees)}.` });
