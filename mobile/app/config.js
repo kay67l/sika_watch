@@ -3,7 +3,7 @@ window.SIKA = {
   builtBy: 'AdwenWorks',
   creditText: 'Built by',
   version: '1.3',
-  versionCode: 5,
+  versionCode: 6,
   lockAfterSeconds: 120,          // away from the app this long: ask for the PIN again
   whatsNew: []                    // items the app itself carries; the backend can add more
 };
