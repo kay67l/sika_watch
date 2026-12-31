@@ -27,6 +27,7 @@ async function subs(url, o) {
   const p = tokens[o.headers.authorization?.slice(7)]; if (!p) return say({ error: 'sign_in' }, 401);
   return name === 'check' ? say(answer(p)) : say({ error: 'no_online_payment' }, 400);
 }
+let legalText = readFileSync(dir('../../web/legal.json'), 'utf8');
 let paidByDefault = '2099-01-01';
 
 before(async () => {
@@ -42,8 +43,8 @@ before(async () => {
   await new Promise(ok => n8n.listen(0, '127.0.0.1', ok));
   mf = await getPlatformProxy({ configPath: dir('../wrangler.jsonc'), persist: false, envFiles: [] });
   db = mf.env.DB;
-  env = { DB: db, ...SECRETS, N8N_URL: `http://127.0.0.1:${n8n.address().port}`, ASSETS: { fetch: async () => new Response('no', { status: 404 }) }, SUBS: { fetch: subs } };
-  const sql = ['0001_init', '0002_phones'].map(f => readFileSync(dir(`../migrations/${f}.sql`), 'utf8')).join('\n').replace(/--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
+  env = { DB: db, ...SECRETS, N8N_URL: `http://127.0.0.1:${n8n.address().port}`, ASSETS: { fetch: async u => String(u).endsWith('/legal.json') ? new Response(legalText) : new Response('no', { status: 404 }) }, SUBS: { fetch: subs } };
+  const sql = ['0001_init', '0002_phones', '0003_agreements'].map(f => readFileSync(dir(`../migrations/${f}.sql`), 'utf8')).join('\n').replace(/--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
   await db.batch(sql.map(s => db.prepare(s)));
 });
 after(async () => { await mf.dispose(); n8n.close(); });
@@ -392,6 +393,26 @@ test('one account cannot use up everyone\'s n8n runs', async () => {
   await db.prepare('INSERT INTO rate (key, start, n) VALUES (?1, ?2, 600) ON CONFLICT (key) DO UPDATE SET n = 600, start = ?2').bind('n8n:' + id, Date.now()).run();
   const n = calls.length; assert.equal((await api('GET', '/summary', { token: ama.token })).code, 'rate_limited'); assert.equal(calls.length, n);
   await db.prepare("DELETE FROM rate WHERE key LIKE 'n8n:%'").run();
+});
+
+test('the agreement: owners only, one record for each version, kept after the account is gone', async () => {
+  await pin(admin.token); const c = await api('POST', '/admin/codes', { token: admin.token, body: { shop_id: 'kofi', phone: '0249990001', name: 'Yaa' } }); assert.equal(c.status, 200, JSON.stringify(c.json));
+  const o = await activate(c.json.code, '0249990001'), me = async t => (await api('GET', '/me', { token: t })).json.agreement;
+  const words = (await api('GET', '/legal')).json; assert.ok(words.privacy.sections.length && words.agreement.sections.length);
+  assert.deepEqual(await me(o.token), { needed: true, version: words.version, agreed_at: null });
+  const say = (body, token = o.token) => api('POST', '/agreement', { token, body });
+  assert.equal((await say({ version: words.version })).status, 400); assert.equal((await say({ version: words.version, agreed: 'yes' })).status, 400);
+  assert.equal((await say({ version: 'old', agreed: true })).status, 409); assert.equal((await say({ version: words.version, agreed: true }, 'nobody')).status, 401);
+  assert.equal((await me(o.token)).needed, true);
+  const both = await Promise.all([1, 2].map(() => say({ version: words.version, agreed: true }))); assert.deepEqual(both.map(r => r.status), [200, 200]);
+  assert.equal((await me(o.token)).needed, false);
+  const rows = async () => (await db.prepare("SELECT * FROM agreements WHERE phone = '+233249990001' ORDER BY id").all()).results, [row, more] = await rows();
+  assert.equal(more, undefined); assert.equal(row.name, 'Yaa'); assert.equal(row.phone, '+233249990001'); assert.equal(row.version, words.version); assert.ok(Math.abs(Date.now() - row.at) < 60000 && row.text_hash && row.ip && row.device);
+  // New wording under a new version asks again, and the first record stays
+  const was = legalText; legalText = JSON.stringify({ ...words, version: 'next' });
+  try { assert.equal((await me(o.token)).needed, true); assert.equal((await say({ version: 'next', agreed: true })).status, 200); } finally { legalText = was; }
+  assert.equal((await me(admin.token)).needed, false); assert.equal((await say({ version: words.version, agreed: true }, admin.token)).status, 403);
+  await db.prepare("DELETE FROM users WHERE phone = '+233249990001'").run(); assert.equal((await rows()).length, 2);
 });
 
 test('nothing readable in the database, and no inner errors in answers', async () => {

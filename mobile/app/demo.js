@@ -57,6 +57,9 @@
     const sub = opt.sub || { active: true, connected: true, until: ymd(new Date(now() + 21 * 864e5)), blocked: false, price: 197.59, currency: 'GHS', how_to_pay: '', whatsapp: '', online: true };
     const staffList = [{ id: 'u1', name: 'Esi', phone: '+233241112222' }, { id: 'u2', name: 'Kofi', phone: '+233551112222' }];
     S.sub = sub;
+    const words = title => ({ title, sections: [{ title: 'Sample', text: 'This is the sample shop. The real words show when you set up your own shop.' }] });
+    const legal = { version: 'sample', draft: true, privacy: words('Privacy notice'), agreement: words('Client agreement') };
+    S.agreement = opt.agreement || { needed: false, version: 'sample', agreed_at: null };
     const needPin = () => S.pinUntil > now() ? null : err(403, 'pin_required', 'Enter your PIN to see this.');
 
     function handle(method, url, body = {}) {
@@ -73,7 +76,9 @@
       if (S.locked) return err(401, 'session_locked', 'Enter your PIN to carry on.');
       S.last = now();
       if (k === 'POST /auth/pin') { if (body.pin !== PIN) return wrongPin(); S.tries = 0; S.pinUntil = now() + PIN_MS; return ok({ pin_until: new Date(S.pinUntil).toISOString() }); }
-      if (k === 'GET /me') return ok({ user: user(), shop, pin_until: S.pinUntil ? new Date(S.pinUntil).toISOString() : null, agents: opt.agents || [{ id: 'momo', name: 'MoMo and cash', status: 'on' }, { id: 'stock', name: 'Stock', status: 'soon' }] });
+      if (k === 'GET /legal') return ok(legal);
+      if (k === 'POST /agreement') { S.agreement = { needed: false, version: legal.version, agreed_at: new Date(now()).toISOString() }; return ok(S.agreement); }
+      if (k === 'GET /me') return ok({ agreement: S.role === 'staff' ? { needed: false } : S.agreement, user: user(), shop, pin_until: S.pinUntil ? new Date(S.pinUntil).toISOString() : null, agents: opt.agents || [{ id: 'momo', name: 'MoMo and cash', status: 'on' }, { id: 'stock', name: 'Stock', status: 'soon' }] });
       if (!sub.active && /^\/(summary|transactions|report|cash|budget|ask)/.test(p)) return err(402, 'subscription_required', S.role === 'staff' ? 'Sika Watch is not paid for. Please tell the owner.' : sub.blocked ? 'This account has been stopped. Please contact Sika Watch.' : 'Pay for the first month to open Sika Watch.');
       if (k === 'GET /cash' && S.role === 'staff') return ok(cashView(today()));
       if (k === 'POST /cash') {

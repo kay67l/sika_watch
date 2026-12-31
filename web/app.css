@@ -89,3 +89,5 @@ noscript{display:block;padding:24px}
 }
 @media(forced-colors:active){.col i,.tr i,.dots i.on{background:CanvasText}}
 @media print{aside,nav,#bar{display:none}}
+/* privacy notice and client agreement */
+.agreebox{display:flex;gap:14px;align-items:flex-start;padding:14px 16px;border:1.5px solid var(--edge);border-radius:14px;background:var(--card)}.agreebox input{width:26px;height:26px;flex:none;accent-color:var(--pri)}.terms{display:grid;gap:6px;user-select:text;-webkit-user-select:text}.terms h3{font:600 16px/1.3 var(--disp);margin-top:10px}.legal .link{display:inline;padding:0}

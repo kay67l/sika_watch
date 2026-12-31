@@ -69,7 +69,9 @@ PIN = needs a PIN entered in the last 5 minutes. Owner only, except `/cash`.
 
 | Route | |
 |---|---|
-| `GET /me` | `session` without the token, and `agents:[{id,name,status:"on"/"soon"/"off"}]` |
+| `GET /me` | `session` without the token, and `agents:[{id,name,status:"on"/"soon"/"off"}]`, `agreement:{needed,version,agreed_at}` |
+| `GET /legal` | The privacy notice and client agreement from `web/legal.json`: `{version,draft,privacy,agreement}`, each `{title,sections:[{title,text}]}`. No sign-in needed |
+| `POST /agreement` `{version,agreed:true}` | Saves that the owner agreed. While `agreement.needed` is true the app shows only the agreement. The backend does not close the other routes, so apps older than 1.4 keep working |
 | `GET /subscription` (`?refresh=1` asks again now) owner | `active, connected, until, free` (true during the free days)`, blocked, price, currency, how_to_pay, whatsapp, online` |
 | `POST /subscription/pay` `{months}` owner | `url` (Paystack), `amount, currency`. Only when `online` is true |
 | `GET /staff`, `POST /staff` `{name,phone}` PIN, `DELETE /staff/:id` PIN | `staff[]`; `code, expires_at` to give to that person; `ok` |

@@ -61,6 +61,14 @@ const longDay = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { da
 const tabs = () => (AGENTS[S.agent] || AGENTS.momo).tabs.filter(t => !staff() || t.staff);
 const tab = () => tabs().find(t => t.id === S.tab) || tabs()[0];
 
+/* ---------- the privacy notice and the client agreement. The words come from the backend, the owner agrees once for each version ---------- */
+const legalLinks = h`<p class="small soft legal">How we use your details: <button type="button" class="link" data-legal="privacy">Privacy notice</button></p>`;
+async function readLegal(k) {
+  S.legal = S.legal || await api('GET', '/legal'); const d = S.legal[k];
+  sheet(() => h`<h2>${d.title}</h2>${S.legal.draft && h`<p class="note warn"><b>DRAFT. This is example wording, not the final text.</b></p>`}<div class="terms">${d.sections.map(x => h`<h3>${x.title}</h3><p>${x.text}</p>`)}</div><button class="btn go" data-act="close">Close</button>`);
+}
+const viewAgree = () => h`<div class="door"><h1>Before you start</h1><p class="soft">Please read these. They say what Sika Watch keeps about you and your shop, and what we agree with each other.</p>${S.legal && S.legal.draft && h`<p class="note warn"><b>DRAFT wording, for testing only.</b></p>`}<div class="rows">${['privacy', 'agreement'].map(k => h`<button class="row" data-legal="${k}"><div class="m"><b>${k === 'privacy' ? 'Privacy notice' : 'Client agreement'}</b><p>${k === 'privacy' ? 'What we keep and why' : 'What you get, pay and do'}</p></div>${ic('right')}</button>`)}</div><label class="agreebox"><input type="checkbox" id="agree" ${S.ticked && h`checked`}><span>I have read the client agreement, and <b>I agree</b> to it for my shop.</span></label><p class="err" role="alert">${S.err}</p><div class="push"></div><button class="btn go" data-act="agree">Continue</button><button class="btn txt" data-act="signOut">Sign out</button></div>`;
+
 /* ---------- signed-out screens ---------- */
 const field = (id, label, attrs, hint, cls = '') => h`<div class="field ${cls}"><label for="${id}">${label}</label><input id="${id}" name="${id}" value="${S.f[id] || ''}" ${new Safe(attrs)}>${hint && h`<span class="hint">${hint}</span>`}</div>`;
 const CODE = 'inputmode="numeric" autocomplete="one-time-code" maxlength="12" required';
@@ -68,7 +76,7 @@ const door = (title, text, body, button, step) => h`<div class="door"><button cl
   <h1>${title}</h1>${text && h`<p class="soft">${text}</p>`}<form data-form="${S.door}">${body}<p class="err" role="alert">${S.err}</p><div class="push"></div><button class="btn go" ${S.busy ? new Safe('disabled') : ''}>${S.busy ? 'One moment…' : button}</button></form></div>`;
 const DOORS = {
   welcome: () => h`<div class="door welcome">${tpl('t-icon-dark', 'mark')}${tpl('t-word', 'word')}<p>Know where every cedi goes</p>${S.err && h`<div class="err" role="alert">${S.err}</div>`}<div class="stack"><button class="btn go" data-go="code">Set up with my code</button><button class="btn ton" data-go="login">Sign in</button><button class="btn txt" data-act="demo">Look around a sample shop</button></div></div>`,
-  code: () => door('Set up your shop', 'Type the setup code Sika Watch gave you. It works once.', h`${field('code', 'Setup code', 'autocapitalize="characters" autocomplete="off" required')}${field('phone', 'Your phone number', 'type="tel" autocomplete="tel" placeholder="024 123 4567" required', 'You will sign in with this number.')}`, 'Next', 1),
+  code: () => door('Set up your shop', 'Type the setup code Sika Watch gave you. It works once.', h`${field('code', 'Setup code', 'autocapitalize="characters" autocomplete="off" required')}${field('phone', 'Your phone number', 'type="tel" autocomplete="tel" placeholder="024 123 4567" required', 'You will sign in with this number.')}${legalLinks}`, 'Next', 1),
   password: () => door('Choose a password', 'Use at least 10 characters. Three or four ordinary words together work well.', field('password', 'Password', 'type="password" autocomplete="new-password" minlength="10" required'), 'Next', 2),
   pin: () => door('Choose a 6-digit PIN', 'The PIN opens the app and protects past days, reports and confirmations. Don’t use your MoMo PIN.', h`${field('pin', 'PIN', 'type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required', '', 'code')}${field('pin2', 'Same PIN again', 'type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required', '', 'code')}`, 'Next', 3),
   totp: () => door('Add a second lock', 'An authenticator app, such as Google Authenticator, makes a new code every 30 seconds. Nobody can sign in without it, even with your password.', h`<button type="button" class="btn ton" data-act="openAuth">Open my authenticator app</button><div class="field"><b>Or add this key by hand</b><div class="key">${(S.f.secret || '').replace(/(.{4})/g, '$1 ')}</div><button type="button" class="link" data-act="copyKey">Copy the key</button></div>${field('totp', 'Code from the app', CODE, '', 'code')}`, 'Turn it on', 4),
@@ -87,8 +95,8 @@ const SUBMIT = {
   async twofa() { await api('POST', '/auth/2fa', { challenge: S.f.challenge, code: S.f.totp.trim(), ...DEVICE }); await enter(); }
 };
 function go(d) { S.door = d; S.err = ''; draw(); const i = $('#view input'); if (i && d !== 'totp') i.focus(); }
-async function enter() { S.f = {}; S.in = true; S.locked = false; S.tab = ''; S.data = {}; S.day = today(); S.me = null; draw(); await loadMe(); }
-async function loadMe() { try { const me = await api('GET', '/me'); if (me.user.role === 'admin') return signedOut('This is an admin account. Please use the web app for it.'); S.me = me; S.tab = tab().id; S.meErr = ''; draw(); load(); if (!staff()) getSub(); linkPhone(); setTimeout(news, 600); } catch (e) { if (e.code !== 'handled') { S.meErr = e.message; draw(); } } }
+async function enter() { S.f = {}; S.ticked = false; S.in = true; S.locked = false; S.tab = ''; S.data = {}; S.day = today(); S.me = null; draw(); await loadMe(); }
+async function loadMe() { try { const me = await api('GET', '/me'); if (me.user.role === 'admin') return signedOut('This is an admin account. Please use the web app for it.'); S.me = me; S.tab = tab().id; S.meErr = ''; if (me.agreement && me.agreement.needed) { S.legal = S.legal || await api('GET', '/legal').catch(() => null); return draw(); } draw(); load(); if (!staff()) getSub(); linkPhone(); setTimeout(news, 600); } catch (e) { if (e.code !== 'handled') { S.meErr = e.message; draw(); } } }
 // A separate, weaker key for work in the background: it can send MoMo SMS and read alerts, nothing else
 const linkPhone = () => { if (!N || demo || staff()) return; const i = info(); if (!i.linked) raw('POST', '/devices', { name: DEVICE.device_name }).then(() => { if (S.in && !S.locked) draw(); }); };
 const linkSms = async () => { await api('POST', '/devices', { name: DEVICE.device_name, sms: true }); N.sendNow(); draw(); };
@@ -106,7 +114,7 @@ async function pinKey(k) {
   if (pin.length < 6) return;
   pinBusy = true; const p = pin; pin = '';
   try {
-    if (S.locked) { await api('POST', '/auth/unlock', { pin: p }); pinBusy = false; S.locked = false; draw(); if (S.me && S.unpaid && !staff()) { S.paying = false; getSub(true); } else if (S.me) load(); else await loadMe(); }
+    if (S.locked) { await api('POST', '/auth/unlock', { pin: p }); pinBusy = false; S.locked = false; draw(); if (S.me && S.unpaid && !staff()) { S.paying = false; getSub(true); } else if (S.me && !(S.me.agreement && S.me.agreement.needed)) load(); else await loadMe(); }
     else { await api('POST', '/auth/pin', { pin: p }); pinBusy = false; const d = pinDone; pinDone = null; closeSheet(false); if (d) d(true); }
   } catch (e) { pinBusy = false; if (e.code === 'handled') return; S.err = e.message; redraw(); const d = $('.dots'); if (d) d.classList.add('no'); }
 }
@@ -230,7 +238,7 @@ function draw() {
   if (N) N.bars(!S.in ? S.door !== 'welcome' : S.locked || !S.me);
   const m = $('main'), top = m && m.scrollTop, key = S.tab + S.day, v = $('#view');
   const keep = {}; if (S.in && !S.locked) v.querySelectorAll('input').forEach(i => { keep[i.id] = i.value; }); const foc = document.activeElement && document.activeElement.id;
-  put(v, !S.in ? DOORS[S.door]() : S.locked ? viewLock() : S.me ? drawApp() : S.meErr ? h`<div class="door"><h1>Could not open your shop</h1><p class="soft">${S.meErr}</p><div class="push"></div><button class="btn go" data-act="reload">Try again</button><button class="btn txt" data-act="signOut">Sign out</button></div>` : h`<div class="wrap"><div class="sk"></div><div class="sk"></div></div>`);
+  put(v, !S.in ? DOORS[S.door]() : S.locked ? viewLock() : S.me ? (S.me.agreement && S.me.agreement.needed ? viewAgree() : drawApp()) : S.meErr ? h`<div class="door"><h1>Could not open your shop</h1><p class="soft">${S.meErr}</p><div class="push"></div><button class="btn go" data-act="reload">Try again</button><button class="btn txt" data-act="signOut">Sign out</button></div>` : h`<div class="wrap"><div class="sk"></div><div class="sk"></div></div>`);
   const n = $('main'); if (n) n.scrollTop = tab().id === 'ask' ? 1e6 : draw.key === key && top || 0; draw.key = key;
   if (S.in) for (const k in keep) { const i = document.getElementById(k); if (i && draw.keep !== false) i.value = keep[k]; } draw.keep = true;
   if (foc && S.in && !S.locked) { const f = document.getElementById(foc); if (f && f.tagName === 'INPUT') f.focus(); }
@@ -260,12 +268,14 @@ function settings() { S.sessions = null; const paint = () => { const i = info(),
   ${N && !demo ? h`<div class="rows">${!staff() && sw('sms', i.sms, 'Read MoMo SMS on this phone', 'Only messages from MTN MoMo, Telecel Cash and AT Money about a payment. Every other text is ignored and never leaves the phone.')}${!staff() && i.sms && h`<div class="row"><div class="m"><b>${waitText(i) || 'Every payment has been sent'}</b><p>${i.waiting ? 'Saved on this phone. Sent by itself.' : i.sentAt ? `Last one sent ${when(i.sentAt)}` : 'New payments show here if they have to wait.'}</p></div></div>`}${!staff() && i.sms && i.exempt === false && h`<button class="row" data-act="stayAwake"><div class="m"><b>Keep Sika Watch awake</b><p>Android may put the app to sleep and send payments late. Tap, then choose Allow.</p></div>${ic('right')}</button>`}${!staff() && sw('notif', i.notif, 'Phone notifications', 'Tells you when something happens in your shop. No amounts are shown.')}${sw('auto', i.auto, 'Update by itself', UPD[u.state] || 'New versions download and install when you are online.')}${u.state === 'ready' ? h`<button class="row" data-act="install"><div class="m"><b>Restart to update</b><p>Version ${u.name}</p></div></button>` : h`<button class="row" data-act="checkUpd"><div class="m"><b>Check for updates</b><p>You have version ${CFG.version}</p></div></button>`}</div>` : ''}
   ${!staff() && h`<div class="rows"><button class="row" data-act="staff"><div class="m"><b>Staff</b><p>Add or remove people who log cash sales</p></div>${ic('right')}</button><button class="row" data-act="records"><div class="m"><b>Download records</b><p>One month as a PDF or Excel file</p></div>${ic('right')}</button><button class="row" data-act="sub"><div class="m"><b>Subscription</b><p>See what is paid, or pay for more months</p></div>${ic('right')}</button></div>`}
   ${!staff() && h`<section class="sec"><h2>Where you are signed in</h2><div class="rows">${S.sessions ? S.sessions.map(x => h`<div class="row"><div class="m"><b>${x.device}</b><p>${x.current ? 'Using it now' : when(x.last_seen)}</p></div>${!x.current && h`<button class="link dan" data-kick="${x.id}">Sign out</button>`}</div>`) : h`<div class="row soft">Loading…</div>`}</div></section>`}
+  <div class="rows"><button class="row" data-legal="privacy"><div class="m"><b>Privacy notice</b><p>What we keep and why</p></div>${ic('right')}</button>${!staff() && h`<button class="row" data-legal="agreement"><div class="m"><b>Client agreement</b><p>${S.me.agreement && S.me.agreement.agreed_at ? `You agreed on ${when(S.me.agreement.agreed_at)}` : 'What you get, pay and do'}</p></div>${ic('right')}</button>`}</div>
   <div class="stack"><button class="btn ton" data-act="lockNow">Lock now</button><button class="btn txt dan" data-act="signOut">Sign out</button></div><p class="soft small empty">Sika Watch ${CFG.version}. ${CFG.creditText} ${CFG.builtBy}</p>`; };
   sheet(paint); if (!staff()) api('GET', '/auth/sessions').then(r => { S.sessions = r.sessions; if (S.sheet === paint) drawSheet(); }, () => {}); settings.paint = paint; }
 const reopen = () => { if (S.in && !S.locked) settings(); };
 
 /* ---------- taps ---------- */
 const ACT = {
+  agree: async () => { if (!S.ticked) { S.err = 'Tick the box to agree, then press Continue.'; return draw(); } S.err = ''; try { S.me.agreement = await api('POST', '/agreement', { version: S.me.agreement.version, agreed: true }); S.ticked = false; } catch (e) { if (e.code !== 'handled') { S.legal = null; await loadMe(); S.err = e.message; draw(); } return; } await loadMe(); },
   back: () => go(BACK[S.door] || 'welcome'), demo: async () => { demo = makeDemo(); demo.handle('POST', '/auth/login', { password: 'market-day-2026' }); demo.handle('POST', '/auth/2fa', { challenge: 'c1', code: '123456' }); await enter(); }, endDemo: () => signedOut(''),
   openAuth: () => { if (!N || !N.openAuth(S.f.uri)) toast('No authenticator app found. Install Google Authenticator, then come back.'); }, copyKey: () => { if (N) N.copy(S.f.secret); toast('Key copied'); }, enter, reload: loadMe, retry: () => load(true), close: () => closeSheet(), agents: agentsSheet, settings,
   lockNow: lock, signOut: () => { const n = N && !demo && !staff() ? info().waiting : 0; if (!n) return ACT.reallyOut();
@@ -286,6 +296,7 @@ const ACT = {
   notif: () => { N.setNotif(!info().notif); setTimeout(reopen, 50); }, auto: () => { N.setAuto(!info().auto); drawSheet(); }, checkUpd: () => { N.checkUpdate(); drawSheet(); }, install: () => N.install()
 };
 const guard = async f => { try { await f(); } catch (e) { if (e.code !== 'handled') { if (S.in) toast(e.message); else throw e; } } };
+document.addEventListener('change', e => { if (e.target.id === 'agree') S.ticked = e.target.checked; });
 document.addEventListener('click', e => {
   if (e.target.id === 'sheet') return closeSheet(); const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
   if (d.pin) return pinKey(d.pin); if (d.go) return go(d.go); if (d.act) return guard(async () => ACT[d.act]());
@@ -294,6 +305,7 @@ document.addEventListener('click', e => {
   if (d.agent) { S.agent = d.agent; S.tab = tabs()[0].id; closeSheet(); draw(); return load(); }
   if (d.ask) return ask(d.ask);
   if (d.odd) { N.decide(d.id, d.odd === 'yes'); toast(d.odd === 'yes' ? 'Sent to your records' : 'Removed'); if (odd().length) drawSheet(); else closeSheet(); return draw(); }
+  if (d.legal) return guard(() => readLegal(d.legal));
   if (d.budget) return budgetEdit(B.lines.find(l => l.category === d.budget));
   if (d.sale) return fixOpen(S.data.cash.sales.find(x => x.id === d.sale));
   if (d.file) return recordsGet(d.file);
