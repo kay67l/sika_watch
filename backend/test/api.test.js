@@ -8,9 +8,10 @@ import { getPlatformProxy } from 'wrangler';
 import worker from '../src/index.js';
 import { findSilent } from '../src/phones.js';
 import { totp } from '../src/crypto.js';
+import { netOf } from '../src/util.js';
 
 const dir = f => fileURLToPath(new URL(f, import.meta.url)), ORIGIN = 'https://app.test';
-const calls = [], made = new Set(); let mf, db, env, n8n, down = false, ipN = 1;
+const calls = [], made = new Set(); let mf, db, env, n8n, down = false, refuse = null, slow = null, ipN = 1;
 const SECRETS = { MASTER_KEY: 'm'.repeat(40), N8N_KEY: 'n8n-key-0123456789', HOOK_KEY: 'hook-key-0123456789-x', SETUP_KEY: 'setup-key-0123456789-x', PUSH_CONTACT: 'https://x.test', ALLOWED_ORIGINS: '' };
 
 // The same answers as the live subscription service
@@ -19,19 +20,22 @@ async function subs(url, o) {
   const b = JSON.parse(o.body), name = url.split('/').pop(), say = (j, status = 200) => Response.json(j, { status });
   if (subsDown) throw new Error('unreachable');
   assert.equal(b.app, 'sika-watch'); assert.match(b.device, /^[0-9a-f]{16}$/);
-  const answer = p => ({ price: 19759, currency: 'GHS', freeDays: 0, start: '2026-01-01', howToPay: 'MoMo', whatsapp: '', online: false, name: p.name, phone: p.phone, until: p.blocked ? null : p.until, blocked: !!p.blocked });
+  const answer = p => ({ price: 19759, currency: 'GHS', freeDays: p.freeDays ?? 0, start: p.start ?? '2026-01-01', howToPay: 'MoMo', whatsapp: '', online: false, name: p.name, phone: p.phone, until: p.blocked ? null : p.until, blocked: !!p.blocked });
   const open = p => { const t = crypto.randomUUID(); for (const k in tokens) if (tokens[k] === p) delete tokens[k]; tokens[t] = p; return say({ ...answer(p), token: t }); };
   if (name === 'join') { assert.match(b.phone, /^\d{9,15}$/); assert.match(b.key, /^[0-9a-f]{64}$/); return people[b.phone] ? say({ error: 'taken' }, 409) : open(people[b.phone] = { phone: b.phone, name: b.name, key: b.key, until: paidByDefault }); }
   if (name === 'login') return people[b.phone]?.key === b.key ? open(people[b.phone]) : say({ error: 'no_match' }, 401);
   const p = tokens[o.headers.authorization?.slice(7)]; if (!p) return say({ error: 'sign_in' }, 401);
   return name === 'check' ? say(answer(p)) : say({ error: 'no_online_payment' }, 400);
 }
+let legalText = readFileSync(dir('../../web/legal.json'), 'utf8');
 let paidByDefault = '2099-01-01';
 
 before(async () => {
   n8n = http.createServer((q, r) => { let b = ''; q.on('data', d => b += d).on('end', () => {
     const a = JSON.parse(b); calls.push({ ...a, key: q.headers['x-sika-key'] }); r.setHeader('content-type', 'application/json');
     if (down) { r.statusCode = 500; return r.end('{"message":"secret inner error"}'); }
+    if (refuse) return r.end(JSON.stringify({ ok: false, error: refuse }));
+    if (slow) return slow.then(() => r.end('{"ok":true,"data":{}}'));
     if (a.action === 'new_shop') { const id = a.params.name.toLowerCase().replace(/ /g, '-'), existed = made.has(id); made.add(id); return r.end(JSON.stringify({ ok: true, data: { shop: { id, name: a.params.name }, existed } })); }
     if (a.action === 'month') return r.end(JSON.stringify({ ok: true, data: { month: a.params.month, not_spending: [], items: a.params.month === '2026-01' ? [] : [{ id: 'T1', date: '2026-12-01', time: '10:00', direction: 'in', kind: 'MoMo', amount: 50, fee: 0, party: '=1+1 (A) & B', reference: '', category: 'Sales' }] } }));
     r.end(JSON.stringify(a.action === 'shops' ? { ok: true, data: { shops: [{ id: 'ama', name: 'Ama Shop' }, { id: 'kofi', name: 'Kofi Shop' }] } } : { ok: true, data: { action: a.action, shop: a.shop_id } }));
@@ -39,8 +43,8 @@ before(async () => {
   await new Promise(ok => n8n.listen(0, '127.0.0.1', ok));
   mf = await getPlatformProxy({ configPath: dir('../wrangler.jsonc'), persist: false, envFiles: [] });
   db = mf.env.DB;
-  env = { DB: db, ...SECRETS, N8N_URL: `http://127.0.0.1:${n8n.address().port}`, ASSETS: { fetch: async () => new Response('no', { status: 404 }) }, SUBS: { fetch: subs } };
-  const sql = ['0001_init', '0002_phones'].map(f => readFileSync(dir(`../migrations/${f}.sql`), 'utf8')).join('\n').replace(/--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
+  env = { DB: db, ...SECRETS, N8N_URL: `http://127.0.0.1:${n8n.address().port}`, ASSETS: { fetch: async u => String(u).endsWith('/legal.json') ? new Response(legalText) : new Response('no', { status: 404 }) }, SUBS: { fetch: subs } };
+  const sql = ['0001_init', '0002_phones', '0003_agreements'].map(f => readFileSync(dir(`../migrations/${f}.sql`), 'utf8')).join('\n').replace(/--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
   await db.batch(sql.map(s => db.prepare(s)));
 });
 after(async () => { await mf.dispose(); n8n.close(); });
@@ -308,6 +312,19 @@ test('subscription: shops appear in the manager, unpaid closes the figures, a fa
   delete people['233241234567']; paidByDefault = null; assert.equal((await fresh()).json.active, false); people['233241234567'].until = '2099-01-01'; await fresh();
 });
 
+test('7 free days: open without paying, says so, closes afterwards, opens again when paid', async () => {
+  await pin(ama.token);
+  const p = people['233241234567'], was = { ...p }, day = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), get = async x => (await api('GET', x, { token: ama.token })), sub = async () => (await get('/subscription?refresh=1')).json;
+  Object.assign(p, { freeDays: 7, start: day(0), until: null });   // a shop that joined today and never paid
+  let s = await sub(); assert.deepEqual([s.active, s.free, s.until], [true, true, day(7)]); assert.equal((await get('/summary')).status, 200);
+  p.start = day(-7); s = await sub(); assert.deepEqual([s.active, s.free], [true, true], 'the 7th day after joining is the last one');
+  p.start = day(-8); s = await sub(); assert.deepEqual([s.active, s.free], [false, true]);
+  const shut = await get('/summary'); assert.equal(shut.code, 'subscription_required'); assert.match(shut.json.error.message, /free days have ended/);
+  assert.equal((await get('/me')).status, 200); assert.equal((await get('/budget')).code, 'subscription_required');
+  p.until = day(30); s = await sub(); assert.deepEqual([s.active, s.free, s.until], [true, false, day(30)]); assert.equal((await get('/summary')).status, 200);
+  Object.assign(p, was, { freeDays: 0, start: undefined }); await sub();
+});
+
 test('the admin adds a shop, and pressing again never opens it to someone else', async () => {
   const add = (body, token = admin.token) => api('POST', '/admin/shops', { token, body: { name: 'Efua Fabrics', owner_name: 'Efua', phone: '0277000001', ...body } }), n = () => calls.filter(x => x.action === 'new_shop').length;
   const locked = (await signIn({ ...admin, phone: '+233200000001' })).json.session.token; assert.equal((await add({}, locked)).code, 'pin_required');
@@ -322,6 +339,80 @@ test('the admin adds a shop, and pressing again never opens it to someone else',
   const efua = await activate(again.json.code, '0277000001'); assert.equal(efua.json.session.shop.id, 'efua-fabrics');
   assert.equal((await add({ phone: '0277000003' })).status, 409, 'it has an owner');
   down = true; const d = await add({ name: 'Yaw Phones', phone: '0277000004' }); down = false; assert.equal(d.code, 'upstream'); assert.match(d.json.error.message, /not be added twice/);
+});
+
+test('a payment text is never lost: every refusal is one the phone tries again', async () => {
+  await pin(ama.token);
+  const d = (await api('POST', '/devices', { token: ama.token, body: { name: 'Till', sms: true } })).json.device_token;
+  const send = (...ids) => api('POST', '/sms', { token: d, body: { messages: ids.map(id => ({ id, from: 'MobileMoney', text: 'Payment received', received_at: '2026-12-30T10:00:00Z' })) } });
+  // The phone app throws a text away after a 400, so n8n's own refusals must not come through as one
+  for (const code of ['paused', 'not_ready', 'validation', 'not_found']) { refuse = { code, message: 'No.' }; assert.equal((await send('keep-1')).status, 503, code); }
+  refuse = null; assert.deepEqual((await send('keep-1')).json.accepted, ['keep-1']);
+  // A second try while the first is still being saved must not hear "we have it"
+  let go; slow = new Promise(ok => { go = ok; }); const n = calls.length, first = send('keep-2');
+  while (calls.length === n) await new Promise(r => setTimeout(r, 5));
+  assert.equal((await send('keep-2')).status, 503); assert.deepEqual((await send('keep-1', 'keep-2')).json.accepted, ['keep-1'], 'only what is saved'); go();
+  assert.deepEqual((await first).json.accepted, ['keep-2']); slow = null;
+  assert.deepEqual((await send('keep-2')).json.accepted, ['keep-2']); assert.equal(calls.length, n + 1);
+  // One that got stuck half way is sent again
+  await db.prepare('INSERT INTO sms_seen (shop_id, id, at) VALUES (?,?,?)').bind('ama', 'keep-3', -(Date.now() - 61e3)).run();
+  assert.deepEqual((await send('keep-3', 'keep-3')).json.accepted, ['keep-3']); assert.equal(calls.length, n + 2); assert.equal(calls.at(-1).params.messages.length, 1);
+});
+
+test('setup codes: clear words when one was replaced, and one shop never cancels another shop\'s code', async () => {
+  await pin(admin.token); await pin(ama.token);
+  const phone = '0277000010', ip = '10.5.0.1', start = code => api('POST', '/auth/activate', { body: { code, phone, password: PW, pin: PIN }, ip });
+  const finish = async a => api('POST', '/auth/activate/confirm', { body: { setup_token: a.json.setup_token, code: await totp(a.json.totp_secret, step()), client: 'mobile' }, ip });
+  const one = await ownerCode('ama', phone, 'Abena'), a = await start(one), two = await ownerCode('ama', phone, 'Abena');
+  const old = await finish(a); assert.equal(old.code, 'invalid_code'); assert.match(old.json.error.message, /newer setup code/);
+  assert.match((await start(one)).json.error.message, /newest code/);
+  // Another shop's owner adds the same number as staff: the first code still works, and theirs is refused before it is used up
+  await pin(kofi.token = (await signIn(kofi)).json.session.token);
+  const staff = (await api('POST', '/staff', { token: kofi.token, body: { name: 'Abena', phone } })).json.code, b = await start(staff);
+  const done = await finish(await start(two)); assert.equal(done.status, 200, JSON.stringify(done.json));
+  assert.equal((await finish(b)).status, 409); assert.equal((await start(staff)).status, 409);
+  assert.ok((await db.prepare('SELECT code_hash FROM codes WHERE role = ? AND phone = ? AND used_at IS NULL').bind('staff', '+233277000010').first()));
+  // The owner who was already there is told, and a removed person can't come back with a code they still had
+  await Promise.all(waiting); assert.ok(await db.prepare("SELECT 1 FROM alerts a JOIN users u ON u.id = a.user_id WHERE a.kind = 'new_owner' AND u.phone = '+233241234567'").first());
+  const three = await ownerCode('ama', phone, 'Abena'), id = (await db.prepare("SELECT id FROM users WHERE phone = '+233277000010'").first()).id;
+  assert.equal((await api('DELETE', '/admin/users/' + id, { token: admin.token })).status, 200); assert.equal((await start(three)).code, 'invalid_code');
+});
+
+test('a stranger typing wrong passwords does not lock the owner out of the place they always use', async () => {
+  const l = (password, ip) => api('POST', '/auth/login', { body: { phone: kofi.phone, password }, ip }), home = '10.6.0.1';
+  assert.equal((await signIn(kofi, { ip: home })).status, 200);
+  for (let i = 0; i < 5; i++) await l('wrong' + i, '10.6.1.' + i);
+  assert.equal((await l(PW, '10.6.2.1')).code, 'locked'); assert.equal((await l(PW, home)).status, 200);
+  for (let i = 0; i < 5; i++) await l('wrong' + i, home); assert.equal((await l(PW, home)).code, 'locked', 'and still only five tries there');
+  await db.prepare('DELETE FROM strikes').run();
+  assert.deepEqual(['1.2.3.4', '2001:db8:0:1:aaaa:bbbb:cccc:dddd', '2001:DB8::1:0:0:0:9', '::1'].map(netOf), ['1.2.3.4', '2001:db8:0:1::', '2001:db8:0:1::', '0:0:0:0::']);
+});
+
+test('one account cannot use up everyone\'s n8n runs', async () => {
+  const id = (await db.prepare('SELECT id FROM users WHERE phone = ?').bind('+233241234567').first()).id;
+  await db.prepare('INSERT INTO rate (key, start, n) VALUES (?1, ?2, 600) ON CONFLICT (key) DO UPDATE SET n = 600, start = ?2').bind('n8n:' + id, Date.now()).run();
+  const n = calls.length; assert.equal((await api('GET', '/summary', { token: ama.token })).code, 'rate_limited'); assert.equal(calls.length, n);
+  await db.prepare("DELETE FROM rate WHERE key LIKE 'n8n:%'").run();
+});
+
+test('the agreement: owners only, one record for each version, kept after the account is gone', async () => {
+  await pin(admin.token); const c = await api('POST', '/admin/codes', { token: admin.token, body: { shop_id: 'kofi', phone: '0249990001', name: 'Yaa' } }); assert.equal(c.status, 200, JSON.stringify(c.json));
+  const o = await activate(c.json.code, '0249990001'), me = async t => (await api('GET', '/me', { token: t })).json.agreement;
+  const words = (await api('GET', '/legal')).json; assert.ok(words.privacy.sections.length && words.agreement.sections.length);
+  assert.deepEqual(await me(o.token), { needed: true, version: words.version, agreed_at: null });
+  const say = (body, token = o.token) => api('POST', '/agreement', { token, body });
+  assert.equal((await say({ version: words.version })).status, 400); assert.equal((await say({ version: words.version, agreed: 'yes' })).status, 400);
+  assert.equal((await say({ version: 'old', agreed: true })).status, 409); assert.equal((await say({ version: words.version, agreed: true }, 'nobody')).status, 401);
+  assert.equal((await me(o.token)).needed, true);
+  const both = await Promise.all([1, 2].map(() => say({ version: words.version, agreed: true }))); assert.deepEqual(both.map(r => r.status), [200, 200]);
+  assert.equal((await me(o.token)).needed, false);
+  const rows = async () => (await db.prepare("SELECT * FROM agreements WHERE phone = '+233249990001' ORDER BY id").all()).results, [row, more] = await rows();
+  assert.equal(more, undefined); assert.equal(row.name, 'Yaa'); assert.equal(row.phone, '+233249990001'); assert.equal(row.version, words.version); assert.ok(Math.abs(Date.now() - row.at) < 60000 && row.text_hash && row.ip && row.device);
+  // New wording under a new version asks again, and the first record stays
+  const was = legalText; legalText = JSON.stringify({ ...words, version: 'next' });
+  try { assert.equal((await me(o.token)).needed, true); assert.equal((await say({ version: 'next', agreed: true })).status, 200); } finally { legalText = was; }
+  assert.equal((await me(admin.token)).needed, false); assert.equal((await say({ version: words.version, agreed: true }, admin.token)).status, 403);
+  await db.prepare("DELETE FROM users WHERE phone = '+233249990001'").run(); assert.equal((await rows()).length, 2);
 });
 
 test('nothing readable in the database, and no inner errors in answers', async () => {

@@ -1,5 +1,5 @@
 import { hashPassword, hashPin, hashRecovery, humanCode, cleanCode, newTotpSecret, seal, unseal, sha, same, token, totpStep, totpUri } from './crypto.js';
-import { fail, invalid, phoneOf, textOf, checkPassword, checkPin, rate, strike, clear, audit, iso, MIN, HOUR, DAY } from './util.js';
+import { fail, invalid, phoneOf, textOf, checkPassword, checkPin, rate, strike, clear, audit, iso, netOf, MIN, HOUR, DAY } from './util.js';
 import { alertUser } from './alerts.js';
 
 export const PIN_MS = 5 * MIN;
@@ -89,11 +89,14 @@ export async function enterPin(c, body) {
 
 // ---- Password, then second factor
 export async function login(c, body) {
-  await rate(c.env.DB, 'login:' + c.ip, 30, 15 * MIN);
-  const phone = phoneOf(body.phone), key = 'pw:' + phone;
+  await rate(c.env.DB, 'login:' + netOf(c.ip), 30, 15 * MIN);
+  const phone = phoneOf(body.phone);
   if (typeof body.password !== 'string' || !body.password || body.password.length > 200) wrongLogin();
-  await strike(c.env.DB, key);
   const u = await c.env.DB.prepare('SELECT * FROM users WHERE phone = ?').bind(phone).first();
+  // A place this person signed in from before has its own count, so a stranger typing wrong passwords elsewhere can't lock them out
+  const known = await c.env.DB.prepare("SELECT 1 FROM audit WHERE user_id = ? AND ip = ? AND event IN ('signed_in', 'account_created', 'account_reset') AND at > ? LIMIT 1").bind(u?.id ?? '', c.ip, Date.now() - 90 * DAY).first();
+  const key = 'pw:' + phone + (known ? '@' + netOf(c.ip) : '');
+  await strike(c.env.DB, key);
   // An unknown number costs the same time and gets the same answers, so nobody can test who has an account
   const h = await hashPassword(c.env, body.password, u?.pw_salt ?? 'AAAAAAAAAAAAAAAAAAAAAA', u?.pw_iter);
   if (!u || !await same(h.hash, u.pw_hash)) { if (u) await audit(c, 'wrong_password', u); wrongLogin(); }
@@ -105,7 +108,7 @@ export async function login(c, body) {
   return { challenge };
 }
 export async function secondFactor(c, body) {
-  await rate(c.env.DB, 'login:' + c.ip, 30, 15 * MIN);
+  await rate(c.env.DB, 'login:' + netOf(c.ip), 30, 15 * MIN);
   const hash = await sha(String(body.challenge ?? ''));
   const ch = await c.env.DB.prepare('SELECT * FROM challenges WHERE token_hash = ? AND expires_at > ?').bind(hash, Date.now()).first();
   if (!ch) fail(401, 'session_expired', 'That took too long. Enter your password again.');
@@ -138,40 +141,48 @@ export async function createCode(c, { phone, name, role, shop_id = null, shop_na
   if (had && (had.role !== role || had.shop_id !== shop_id)) fail(409, 'validation', 'That phone number already has another Sika Watch account.');
   const code = humanCode(12), expires_at = Date.now() + 3 * DAY;
   await c.env.DB.batch([
-    c.env.DB.prepare('DELETE FROM codes WHERE phone = ? AND used_at IS NULL').bind(phone),
+    c.env.DB.prepare('DELETE FROM codes WHERE phone = ? AND role = ? AND shop_id IS ? AND used_at IS NULL').bind(phone, role, shop_id),
     c.env.DB.prepare('INSERT INTO codes (id, code_hash, phone, name, role, shop_id, shop_name, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .bind(token().slice(0, 16), await sha(cleanCode(code)), phone, name, role, shop_id, shop_name, by, Date.now(), expires_at)
   ]);
   return { code, phone, name, role, expires_at: iso(expires_at), resets_existing: !!had };
 }
+/** The account this code resets, if there is one. A number that belongs to another shop or role is refused before the code is spent. */
+async function noOther(db, code) {
+  const had = await db.prepare('SELECT id, role, shop_id FROM users WHERE phone = ?').bind(code.phone).first();
+  if (had && (had.role !== code.role || had.shop_id !== code.shop_id)) fail(409, 'validation', 'That phone number already has another Sika Watch account.');
+  return had;
+}
 export async function firstAdmin(c, body) {
-  await rate(c.env.DB, 'setup:' + c.ip, 10, HOUR);
+  await rate(c.env.DB, 'setup:' + netOf(c.ip), 10, HOUR);
   if (!c.env.SETUP_KEY || c.env.SETUP_KEY.length < 20 || !await same(c.env.SETUP_KEY, body.setup_key)) fail(403, 'forbidden', 'The setup key is wrong.');
   if (await c.env.DB.prepare("SELECT id FROM users WHERE role = 'admin'").first()) fail(403, 'forbidden', 'The admin account already exists.');
   return createCode(c, { phone: phoneOf(body.phone), name: textOf(body.name, 60, 'your name'), role: 'admin' }, 'setup');
 }
 export async function activate(c, body) {
-  await rate(c.env.DB, 'activate:' + c.ip, 20, 15 * MIN);
+  await rate(c.env.DB, 'activate:' + netOf(c.ip), 20, 15 * MIN);
   const phone = phoneOf(body.phone);
   checkPassword(body.password, phone); checkPin(body.pin, phone);
   const code = await c.env.DB.prepare('SELECT * FROM codes WHERE code_hash = ? AND phone = ? AND used_at IS NULL AND expires_at > ?').bind(await sha(cleanCode(body.code)), phone, Date.now()).first();
-  if (!code) fail(403, 'invalid_code', 'That activation code does not match this phone number, or it has expired.');
+  if (!code) fail(403, 'invalid_code', 'That code does not work for this phone number. It may be used, too old, or replaced by a newer one. Use the newest code you were given.');
+  await noOther(c.env.DB, code);
   const secret = newTotpSecret(), setup = token(), pw = await hashPassword(c.env, body.password);
   await c.env.DB.prepare('INSERT INTO setups (token_hash, code_id, pw_salt, pw_iter, pw_hash, pin_hash, totp_enc, expires_at) VALUES (?,?,?,?,?,?,?,?)')
     .bind(await sha(setup), code.id, pw.salt, pw.iter, pw.hash, await hashPin(c.env, phone, body.pin), await seal(c.env, secret), Date.now() + 20 * MIN).run();
   return { setup_token: setup, totp_uri: totpUri(secret, phone), totp_secret: secret };
 }
 export async function confirmActivation(c, body) {
-  await rate(c.env.DB, 'activate:' + c.ip, 20, 15 * MIN);
+  await rate(c.env.DB, 'activate:' + netOf(c.ip), 20, 15 * MIN);
   const hash = await sha(String(body.setup_token ?? '')), db = c.env.DB;
   const st = await db.prepare('SELECT * FROM setups WHERE token_hash = ? AND expires_at > ?').bind(hash, Date.now()).first();
   if (!st) fail(401, 'session_expired', 'That took too long. Start the activation again.');
   const step = await totpStep(await unseal(c.env, st.totp_enc), cleanCode(body.code));
   if (!step) fail(401, 'invalid_code', 'That code is wrong. Check that you scanned the newest QR code.');
+  const now = await db.prepare('SELECT * FROM codes WHERE id = ?').bind(st.code_id).first();
+  if (!now) fail(403, 'invalid_code', 'A newer setup code was made for you, so this one stopped working. Start again with the newest code.');
+  const had = await noOther(db, now);
   const code = await db.prepare('UPDATE codes SET used_at = ?1 WHERE id = ?2 AND used_at IS NULL AND expires_at > ?1 RETURNING *').bind(Date.now(), st.code_id).first();
-  if (!code) fail(403, 'invalid_code', 'That activation code was already used.');
-  const had = await db.prepare('SELECT id, role, shop_id FROM users WHERE phone = ?').bind(code.phone).first();
-  if (had && (had.role !== code.role || had.shop_id !== code.shop_id)) fail(409, 'validation', 'That phone number already has another Sika Watch account.');
+  if (!code) fail(403, 'invalid_code', now.used_at ? 'That setup code was already used. If you did not use it, ask for a new one.' : 'That setup code is too old now. Ask for a new one.');
   const id = had?.id ?? token().slice(0, 16), recovery_codes = Array.from({ length: 8 }, () => humanCode(12));
   const hashes = await Promise.all(recovery_codes.map(r => hashRecovery(c.env, id, r)));
   await db.batch([
@@ -184,19 +195,23 @@ export async function confirmActivation(c, body) {
     db.prepare('DELETE FROM challenges WHERE user_id = ?').bind(id),
     db.prepare('DELETE FROM recovery WHERE user_id = ?').bind(id),
     db.prepare('DELETE FROM setups WHERE code_id = ?').bind(code.id),
-    db.prepare('DELETE FROM strikes WHERE key IN (?,?,?)').bind('pw:' + code.phone, 'code:' + id, 'pin:' + id),
+    db.prepare("DELETE FROM strikes WHERE key IN (?1,?2,?3,?4) OR key LIKE ?1 || '@%'").bind('pw:' + code.phone, 'code:' + id, 'pin:' + id, 'change:' + id),
     ...hashes.map(h => db.prepare('INSERT INTO recovery (user_id, hash) VALUES (?,?)').bind(id, h))
   ]);
   const user = { id, ...code, id: id };
   const client = body.client === 'mobile' ? 'mobile' : 'web';
   if (client === 'mobile' && body.device_name) c.device = textOf(body.device_name, 60, 'a device name');
   await audit(c, had ? 'account_reset' : 'account_created', user);
+  if (!had && user.role === 'owner') {
+    const { results } = await db.prepare("SELECT id FROM users WHERE shop_id = ? AND role = 'owner' AND id <> ?").bind(user.shop_id, id).all();
+    c.later(Promise.all(results.map(o => alertUser(c.env, o.id, 'new_owner'))));
+  }
   return { recovery_codes, session: await openSession(c, user, client, c.device), user };
 }
 
 /** Changes the password or the PIN. Needs the current password, even when the PIN was entered a moment ago. */
 export async function changeSecrets(c, body) {
-  const s = c.session, db = c.env.DB, key = 'pw:' + s.phone;
+  const s = c.session, db = c.env.DB, key = 'change:' + s.user_id;
   if (body.new_password === undefined && body.new_pin === undefined) invalid('Nothing to change.');
   if (body.new_password !== undefined) checkPassword(body.new_password, s.phone);
   if (body.new_pin !== undefined) checkPin(body.new_pin, s.phone);
@@ -218,6 +233,6 @@ const sweep = db => {
     db.prepare('DELETE FROM challenges WHERE expires_at < ?').bind(now), db.prepare('DELETE FROM setups WHERE expires_at < ?').bind(now),
     db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now), db.prepare('DELETE FROM rate WHERE start < ?').bind(now - DAY),
     db.prepare('DELETE FROM strikes WHERE at < ?').bind(now - 7 * DAY), db.prepare('DELETE FROM audit WHERE at < ?').bind(now - 180 * DAY),
-    db.prepare('DELETE FROM alerts WHERE at < ?').bind(now - 30 * DAY), db.prepare('DELETE FROM sms_seen WHERE at < ?').bind(now - 60 * DAY)
+    db.prepare('DELETE FROM alerts WHERE at < ?').bind(now - 30 * DAY), db.prepare('DELETE FROM sms_seen WHERE abs(at) < ?').bind(now - 60 * DAY)
   ]);
 };

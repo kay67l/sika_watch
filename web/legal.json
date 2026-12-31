@@ -1,0 +1,28 @@
+{
+  "version": "draft-4",
+  "draft": true,
+  "privacy": {
+    "title": "Privacy notice",
+    "sections": [
+      { "title": "Who we are", "text": "Sika Watch is run by Kwaku Twimasi, under the name AdwenWorks. You can call 0536146542." },
+      { "title": "What we keep", "text": "Your name and phone number, your shop's name, and the names and phone numbers of your staff. Your MoMo payment texts, cash sales, cash counts and budget. When and on which device you signed in. Your password and PIN are stored scrambled, so nobody can read them." },
+      { "title": "What we do not read", "text": "The phone app only sends payment messages from MTN MoMo, Telecel Cash and AT Money. Other texts never leave your phone." },
+      { "title": "Why we keep it", "text": "To show you your figures, warn you when cash is missing, make your reports, keep your account safe, and know who has paid for Sika Watch." },
+      { "title": "Who handles it for us", "text": "Google (your Google Sheet), Cloudflare (your account and the web app) and n8n (moves the records). Claude, an AI service by Anthropic, may read a payment text that Sika Watch does not understand, and the figures needed to answer your questions or write your report note. We do not sell your details." },
+      { "title": "How long", "text": "For as long as you use Sika Watch, and 3 months after you stop. Then we delete your shop's records and your account. We keep only your sign-in history, for 6 months, and proof of this agreement and of what you paid us." },
+      { "title": "Your rights", "text": "You can ask to see, correct or delete your details, under Ghana's Data Protection Act, 2012 (Act 843). Call us on 0536146542." }
+    ]
+  },
+  "agreement": {
+    "title": "Client agreement",
+    "sections": [
+      { "title": "1. What you get", "text": "This agreement is between you and Kwaku Twimasi, who runs Sika Watch under the name AdwenWorks. Sika Watch records your MoMo payments and cash sales and shows you your figures, budget and reports." },
+      { "title": "2. What you pay", "text": "The monthly price is the one shown under Subscription in your settings. If you do not pay, your figures close until you do. Your payments are still recorded." },
+      { "title": "3. What you do", "text": "Keep your password, PIN and authenticator to yourself. Give setup codes only to your own staff. Tell your staff that their cash sales are recorded." },
+      { "title": "4. What we can't promise", "text": "Sika Watch depends on the texts your phone receives and on other companies' services, so a payment can be late or missing. Check important payments in your MoMo wallet. Sika Watch is not a bank or an official account of your business. If Sika Watch causes you a loss, the most we pay you is what you paid us for the last 3 months." },
+      { "title": "5. Your records", "text": "Your records belong to you. You can download them for each month." },
+      { "title": "6. Stopping", "text": "You can stop at any time by calling 0536146542. No refunds after the first 7 days. If we close Sika Watch, we tell you 30 days before." },
+      { "title": "7. Changes and law", "text": "If this agreement changes, we ask you to agree again. The laws of Ghana apply." }
+    ]
+  }
+}

@@ -1,5 +1,5 @@
 import { b64u, sha, token } from './crypto.js';
-import { fail, invalid, audit, textOf, rate, iso, HOUR } from './util.js';
+import { ApiError, fail, invalid, audit, textOf, rate, iso, HOUR } from './util.js';
 import { needPin } from './auth.js';
 
 // What a lock screen may show: that something happened, never how much or who
@@ -12,6 +12,7 @@ const KINDS = {
   sms_stopped: ['A phone stopped reading MoMo texts', 'New payments may be missing. Open Sika Watch on that phone to turn it back on.'],
   shop_sms_stopped: ["A shop's phone stopped reading MoMo texts", 'Open Sika Watch and look under Shops to see which one.'],
   report_ready: ["Today's report is ready", 'Open Sika Watch to read it.'],
+  new_owner: ['Someone new can open your shop', 'A new owner account was set up for your shop. If you did not expect this, call AdwenWorks now.'],
   new_login: ['New sign-in to your account', 'If this was not you, open Security and sign out other devices now.']
 };
 
@@ -23,7 +24,7 @@ export async function alertUser(env, userId, kind) {
 }
 /** Called by n8n when something happened in a shop. */
 export async function shopEvent(c, body) {
-  if (!KINDS[body.kind] || ['new_login', 'sms_stopped', 'shop_sms_stopped'].includes(body.kind)) invalid('Unknown kind.');
+  if (!KINDS[body.kind] || ['new_login', 'new_owner', 'sms_stopped', 'shop_sms_stopped'].includes(body.kind)) invalid('Unknown kind.');
   if (body.kind === 'payment_check') return { ok: true, owners: 0 };   // the apps have no screen for these any more
   const { results } = await c.env.DB.prepare("SELECT id FROM users WHERE shop_id = ? AND role = 'owner'").bind(String(body.shop_id ?? '')).all();
   c.later(Promise.all(results.map(u => alertUser(c.env, u.id, body.kind))));
@@ -92,16 +93,26 @@ export async function receiveSms(c, d, body, callShop) {
   const list = Array.isArray(body.messages) ? body.messages : [];
   if (!list.length || list.length > 20) invalid('Send 1 to 20 messages.');
   for (const m of list) if (!m || !/^[\w:.-]{1,100}$/.test(m.id ?? '') || typeof m.text !== 'string' || !m.text || m.text.length > 2000 || typeof m.from !== 'string' || m.from.length > 60) invalid('Bad message.');
-  const db = c.env.DB, fresh = [];
-  for (const m of list) if (await db.prepare('INSERT INTO sms_seen (shop_id, id, at) VALUES (?,?,?) ON CONFLICT DO NOTHING RETURNING id').bind(d.shop_id, m.id, Date.now()).first()) fresh.push(m);
-  if (fresh.length) {
-    try {
-      await callShop(c, 'sms', { shop_id: d.shop_id, role: 'device', name: d.name },
-        { messages: fresh.map(m => ({ from: m.from, text: m.text, received_at: Number(new Date(m.received_at)) || Date.now() })) });
-    } catch (e) {   // not delivered: forget them, so that the phone's next try goes through
-      await db.batch(fresh.map(m => db.prepare('DELETE FROM sms_seen WHERE shop_id = ? AND id = ?').bind(d.shop_id, m.id)));
-      throw e;
-    }
+  // The phone deletes a text once we say we have it, so that is only said after n8n saved it. While a text is on its way its time is
+  // kept as a minus number: a second try at the same moment is told to wait, and one that got stuck is sent again after a minute
+  const db = c.env.DB, now = Date.now(), fresh = [], accepted = [];
+  for (const m of new Map(list.map(m => [m.id, m])).values()) {
+    if (await db.prepare('INSERT INTO sms_seen (shop_id, id, at) VALUES (?1,?2,-?3) ON CONFLICT DO UPDATE SET at = -?3 WHERE at < 0 AND at > 60000 - ?3 RETURNING id').bind(d.shop_id, m.id, now).first()) fresh.push(m);
+    else if ((await db.prepare('SELECT at FROM sms_seen WHERE shop_id = ? AND id = ?').bind(d.shop_id, m.id).first())?.at > 0) accepted.push(m.id);
   }
-  return { accepted: list.map(m => m.id) };
+  const each = sql => db.batch(fresh.map(m => db.prepare(sql + ' WHERE shop_id = ? AND id = ?').bind(d.shop_id, m.id)));
+  if (fresh.length) {
+    const job = callShop(c, 'sms', { shop_id: d.shop_id, role: 'device', name: d.name },
+      { messages: fresh.map(m => ({ from: m.from, text: m.text, received_at: Number(new Date(m.received_at)) || Date.now() })) })
+      .then(() => each('UPDATE sms_seen SET at = -at'), async e => {
+        await each('DELETE FROM sms_seen');
+        // Never a 400: the phone would take it for a broken text and throw the payment away
+        throw e instanceof ApiError && e.status >= 500 ? e : new ApiError(503, 'upstream', e.message);
+      });
+    c.later(job.catch(() => {}));   // carries on if the phone loses its connection
+    await job;
+  }
+  accepted.push(...fresh.map(m => m.id));
+  if (!accepted.length) fail(503, 'upstream', 'These are still being saved. Try again in a minute.');
+  return { accepted };
 }

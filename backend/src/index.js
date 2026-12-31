@@ -6,6 +6,7 @@ import * as S from './shop.js';
 import * as P from './alerts.js';
 import * as D from './phones.js';
 import * as B from './subscription.js';
+import * as L from './legal.js';
 
 // [method, path, who, handler]. who: open = nobody signed in, user = signed in, idle = signed in but may be locked,
 // paid = signed in and the shop's subscription is running
@@ -28,7 +29,9 @@ const ROUTES = [
   ['GET', '/auth/sessions', 'user', A.listSessions],
   ['DELETE', '/auth/sessions/:id', 'user', (c, b, id) => { A.needPin(c); return A.endSession(c, id); }],
   ['GET', '/activity', 'user', A.activity],
-  ['GET', '/me', 'user', async c => ({ ...await A.me(c), agents: await S.agents(c) })],
+  ['GET', '/me', 'user', async c => ({ ...await A.me(c), agents: await S.agents(c), agreement: await L.agreement(c) })],
+  ['GET', '/legal', 'open', L.legal],
+  ['POST', '/agreement', 'user', L.agree],
   ['GET', '/summary', 'paid', S.summary],
   ['GET', '/transactions', 'paid', S.transactions],
   ['POST', '/transactions/category', 'paid', S.moveTransaction],
